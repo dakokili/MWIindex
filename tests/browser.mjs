@@ -448,10 +448,15 @@ try {
   });
   await page.locator(".settings summary").click();
   const clean = page.getByRole("button", { name: "清理旧版行情缓存" });
-  page.once("dialog", (dialog) => dialog.dismiss());
-  await clean.click();
-  page.once("dialog", (dialog) => dialog.accept());
-  await clean.click();
+  for (const confirm of [false, true]) {
+    const dialog = page.waitForEvent("dialog");
+    const click = clean.click();
+    const prompt = await dialog;
+    assert.match(prompt.message(), /旧缓存共 1 个时点/);
+    if (confirm) await prompt.accept();
+    else await prompt.dismiss();
+    await click;
+  }
   await page.getByText("旧版行情缓存已清理。", { exact: true }).waitFor();
   const counts = await page.evaluate(async () => Promise.all(
     ["mwi-profit-indices", "other-game-storage"].map((name) => new Promise((resolve) => {
