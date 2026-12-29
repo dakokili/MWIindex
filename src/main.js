@@ -1,8 +1,8 @@
 import data from "../data/milkonomy.json";
 import css from "./style.css";
-import { SKILLS, GROUPS, DEFAULT_OPTIONS, compileModel } from "./model.js";
+import { SKILLS, GROUPS, DEFAULT_OPTIONS } from "./model.js";
 import { buildIndices, aggregate, dayKey, DAY } from "./indices.js";
-import { storage, loadHistory } from "./transport.js";
+import { marketReader, legacySnapshots, clearLegacy } from "./transport.js";
 import { renderChart, money } from "./chart.js";
 import { selectionChange, signedPercent } from "./performance.js";
 
@@ -28,7 +28,7 @@ export function mount() {
   document.body.append(host);
   const shadow = host.attachShadow({ mode: "open" });
   shadow.append(node("style", {}, css));
-  const cache = storage();
+  const readMarket = marketReader(data);
   let result = null,
     source = null,
     busy = false,
@@ -94,7 +94,7 @@ export function mount() {
     render();
   });
   const refresh = button("刷新行情", () => refreshData(true));
-  refresh.title = "立即检查历史目录和最新报价，仅下载缺失或已变化的历史分片";
+  refresh.title = "立即检查仓库归档和最新报价";
   const updateEquipment = button("更新装备数据", () =>
     refreshData(false, true, true),
   );
@@ -176,11 +176,45 @@ export function mount() {
       `规则快照：${data.source.gameVersion} / Milkonomy ${data.source.commit.slice(0, 8)}。旧行情统一按此规则回算；并非当时角色实际收益。金币开箱估值税口径沿用 Milkonomy。`,
     ),
   );
+  const legacyStatus = node("p", { class: "muted", role: "status" });
+  const cleanup = button("清理旧版行情缓存", async () => {
+    if (!source?.result) {
+      legacyStatus.textContent = "请先在默认模式成功载入仓库日线。";
+      return;
+    }
+    try {
+      const old = await legacySnapshots();
+      if (!old.length) {
+        legacyStatus.textContent = "未发现旧版行情快照。";
+        return;
+      }
+      if (!window.confirm(`旧缓存共 ${old.length} 个时点。仓库可能缺少本地独有样本。清理会永久删除本脚本旧版缓存，建议先导出备份。继续清理？`)) return;
+      await clearLegacy();
+      legacyStatus.textContent = "旧版行情缓存已清理。";
+    } catch (e) {
+      legacyStatus.textContent = "清理失败：" + e.message;
+    }
+  });
+  const backup = button("导出旧版行情备份", async () => {
+    try {
+      const old = await legacySnapshots();
+      if (!old.length) {
+        legacyStatus.textContent = "未发现旧版行情快照。";
+        return;
+      }
+      const url = URL.createObjectURL(new Blob([JSON.stringify(old)], { type: "application/json" }));
+      node("a", { href: url, download: "mwi-history-backup.json" }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      legacyStatus.textContent = "导出失败：" + e.message;
+    }
+  });
+  settings.append(backup, cleanup, legacyStatus);
   panel.append(settings);
   const status = node(
     "p",
     { class: "status", role: "status", "aria-live": "polite" },
-    "首次展开下载历史行情；之后复用本地缓存，历史每 6 小时检查、最新报价每 5 分钟检查。可点击“刷新行情”立即检查。",
+    "默认模式读取仓库日线，玩家模式按月读取行情。可点击“刷新行情”立即检查。",
   );
   const warnings = node("div"),
     info = node("p", { class: "source-info muted" }),
@@ -189,7 +223,7 @@ export function mount() {
   const footer = node("footer");
   footer.append(
     document.createTextNode(
-      "报价红涨绿跌（按前收比较）· 单击K线或选择区间查看涨跌与期末成分 · 北京时间分日，周一开周。成交量仅含已抓取小时，不外推完整日量。日均为观测样本均值。最近 60 天读取日内历史，更早的每日中位数不用于K线；本地可逐步积累 400 天。 ",
+      "报价红涨绿跌（按前收比较）· 单击K线或选择区间查看涨跌与期末成分 · 北京时间分日，周一开周。成交量仅含已抓取小时，不外推完整日量。日均为观测样本均值。仓库按月累积原始行情，面板最多显示 400 天。 ",
     ),
   );
   footer.append(
@@ -288,7 +322,7 @@ export function mount() {
     }
     const latest = Math.max(...allDates),
       cutoff = dayKey(latest - (range - 1) * DAY);
-    info.textContent = `行情日期 ${dayKey(result.first)} — ${dayKey(result.last)} · 有效指数截至 ${dayKey(latest)} · ${source?.snapshots.length || 0} 个行情时点 · 历史缺口不补价`;
+    info.textContent = `行情日期 ${dayKey(result.first)} — ${dayKey(result.last)} · 有效指数截至 ${dayKey(latest)} · ${source?.count ?? source?.snapshots?.length ?? 0} 个行情时点 · 历史缺口不补价`;
     for (const key of view === "overview" ? Object.keys(GROUPS) : [view]) {
       const allBars = aggregate(result.series[key], period),
         bars = allBars.filter((b) => dayKey(b.last) >= cutoff),
@@ -390,23 +424,13 @@ export function mount() {
           ? { profile: updatePlayer ? readPlayer(data) : options.profile }
           : {}),
       };
-      const model = compileModel(data, nextOptions);
-      const nextSource = await loadHistory(data, nextOptions, {
-        cache,
-        model,
-        force,
-        progress: (t) => (status.textContent = t),
-      });
-      status.textContent = playerMode
-        ? "正在按当前角色配置重算每日成分…"
-        : "正在计算最佳饮食和每日成分…";
-      const nextResult = await buildIndices(
+      const nextSource = await readMarket(nextOptions, force, (t) => (status.textContent = t));
+      const nextResult = nextSource.result ?? await buildIndices(
         data,
         nextSource.snapshots,
         nextOptions,
         (n, total) => (status.textContent = `计算指数 ${n}/${total} 天`),
         () => new Promise((r) => setTimeout(r, 0)),
-        model,
       );
       options = nextOptions;
       source = nextSource;

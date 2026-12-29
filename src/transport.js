@@ -9,8 +9,8 @@ import {
   mergeSnapshots,
   mapLimit,
 } from "./data.js";
-import { DAY } from "./indices.js";
-const CACHE_VERSION = 1;
+import { DAY, dayKey } from "./indices.js";
+import { defaultResult, validateIndex, inWindow, unpack } from "./archive.js";
 // History shards contain the entire retention window, not an append-only delta.
 // Check them less often than the small current snapshot; manual refresh bypasses
 // these timers but still reuses shards whose manifest metadata has not changed.
@@ -56,39 +56,50 @@ function request(url, attempt = 0) {
     throw e;
   });
 }
-export function storage() {
-  let opening;
-  async function db() {
-    if (!opening)
-      opening = new Promise((resolve, reject) => {
-        const r = indexedDB.open("mwi-profit-indices", CACHE_VERSION);
-        r.onupgradeneeded = () => r.result.createObjectStore("cache");
-        r.onsuccess = () => resolve(r.result);
-        r.onerror = () => reject(r.error);
-      });
-    return opening;
-  }
-  return {
-    async get(key) {
-      const d = await db();
-      return new Promise((resolve, reject) => {
-        const r = d.transaction("cache").objectStore("cache").get(key);
-        r.onsuccess = () => resolve(r.result);
-        r.onerror = () => reject(r.error);
-      });
-    },
-    async set(key, value) {
-      const d = await db();
-      return new Promise((resolve, reject) => {
-        const t = d.transaction("cache", "readwrite");
-        t.objectStore("cache").put(value, key);
-        t.oncomplete = resolve;
-        t.onerror = () => reject(t.error);
-        t.onabort = () => reject(t.error);
-      });
-    },
-  };
+// v1.3.x stored redundant copies of the full history on the game origin.
+// Keep access read-only until the user explicitly clears this script's database.
+const legacyDB = "mwi-profit-indices";
+export async function legacySnapshots() {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open(legacyDB);
+    r.onupgradeneeded = () => r.transaction.abort();
+    r.onerror = () => resolve([]);
+    r.onsuccess = () => {
+      const db = r.result;
+      try {
+        const q = db.transaction("cache").objectStore("cache").get("snapshots");
+        q.onsuccess = () => resolve(q.result || []);
+        q.onerror = () => reject(q.error);
+      } catch (e) {
+        reject(e);
+      } finally {
+        db.close();
+      }
+    };
+  });
 }
+export function clearLegacy() {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open(legacyDB);
+    r.onupgradeneeded = () => r.transaction.abort();
+    r.onerror = () => reject(r.error);
+    r.onsuccess = () => {
+      const db = r.result;
+      try {
+        const tx = db.transaction("cache", "readwrite");
+        tx.objectStore("cache").clear();
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      } catch (e) {
+        reject(e);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+
+// Fallback only. The script supplies an in-memory Map, never game storage.
 export async function loadHistory(
   data,
   options,
@@ -228,5 +239,113 @@ export async function loadHistory(
     snapshots,
     warnings: [...new Set(warnings)],
     manifestTime: manifest.latestSnapshot.timestamp,
+  };
+}
+
+export const ARCHIVE_URL = "https://raw.githubusercontent.com/dakokili/MWIindex/market-data/";
+const INDEX_INTERVAL = 3 * 3600 * 1000;
+
+export function marketReader(data) {
+  const memory = new Map();
+  // Script manager storage is separate from the game's quota. Never persist
+  // player settings, calculated player results, or the monthly price files.
+  function read(key) {
+    if (!memory.has(key)) {
+      try {
+        memory.set(key, JSON.parse(GM_getValue(key, "null")));
+      } catch {
+        return null;
+      }
+    }
+    return memory.get(key);
+  }
+  function save(key, value, warnings) {
+    memory.set(key, value);
+    try {
+      GM_setValue(key, JSON.stringify(value));
+    } catch {
+      warnings.push("脚本缓存不可写，当前页面仍可使用");
+    }
+  }
+  const fallback = new Map();
+  const monthly = new Map();
+  return async function load(options, force, progress, now = Date.now()) {
+    const warnings = [];
+    let index, current;
+    const cached = read("dailyIndex");
+    try {
+      index = validateIndex(cached?.value, data);
+    } catch {
+      // Older rules must not be combined with the new formula.
+    }
+    if (force || !index || !isFresh(cached.checkedAt, now, INDEX_INTERVAL)) {
+      progress("读取仓库日线…");
+      try {
+        const fresh = validateIndex(await request(ARCHIVE_URL + "index.json"), data);
+        if (index && fresh.last < index.last) throw new Error("归档日期回退");
+        index = fresh;
+        save("dailyIndex", { value: index, checkedAt: now }, warnings);
+      } catch (e) {
+        warnings.push("仓库日线读取失败，使用备用数据：" + e.message);
+      }
+    }
+    const useFallback = async () => {
+      progress("读取备用行情…");
+      if (!fallback.has("snapshots"))
+        fallback.set("snapshots", await legacySnapshots().catch(() => []));
+      const history = await loadHistory(data, options, { cache: fallback, force, progress, now });
+      return { ...history, warnings: [...warnings, ...history.warnings] };
+    };
+    if (!index) return useFallback();
+    const quote = read("latestQuote");
+    const items = index.tail.items;
+    try {
+      current = normalizeCurrent(quote?.value, items);
+    } catch {
+      // Request a replacement.
+    }
+    if (force || !current || !isFresh(quote.checkedAt, now, CURRENT_CHECK_INTERVAL)) {
+      progress("检查最新报价…");
+      try {
+        const value = await request(CURRENT_URL);
+        const next = normalizeCurrent(value, items);
+        if (!Object.keys(next.prices).length) throw new Error("最新报价为空");
+        if (!current || next.time >= current.time) {
+          current = next;
+          save("latestQuote", { value, checkedAt: now }, warnings);
+        }
+      } catch (e) {
+        warnings.push("最新快照读取失败：" + e.message);
+      }
+    }
+    const last = Math.max(index.last, current?.time || 0);
+    if (now / 1000 - last > 43200) warnings.push("最新行情超过 12 小时未更新，请注意数据日期");
+    if (last - index.last > 21600) warnings.push("仓库归档落后最新报价超过 6 小时，中间可能缺少行情");
+    const meta = { manifestTime: index.last, warnings };
+    if (!options.profile) {
+      progress("载入默认指数，核对最新交易日…");
+      return {
+        ...meta,
+        count: index.count + Number(last > index.last),
+        result: await defaultResult(index, data, current),
+      };
+    }
+    progress("读取玩家模式所需的月度行情…");
+    try {
+      const lists = await mapLimit(index.months, 3, async (month) => {
+        const entry = monthly.get(month);
+        if (!force && entry?.last === index.last) return entry.rows;
+        const rows = unpack(await request(ARCHIVE_URL + month + ".json"));
+        if (rows.some((s) => !dayKey(s.time).startsWith(month))) throw new Error("月份不匹配");
+        monthly.set(month, { last: index.last, rows });
+        return rows;
+      });
+      const snapshots = mergeSnapshots(...lists, unpack(index.tail), last > index.last ? [current] : [])
+        .filter((s) => s.time <= last && inWindow(s.time, last));
+      return { ...meta, snapshots };
+    } catch (e) {
+      warnings.push("月度行情不可用：" + e.message);
+      return useFallback();
+    }
   };
 }

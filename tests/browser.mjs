@@ -6,7 +6,8 @@ import snapshots from "./fixtures/official-snapshots.json" with { type: "json" }
 import data from "../data/milkonomy.json" with { type: "json" };
 import { livePlayerState } from "./player-fixture.js";
 import { requiredItems } from "../src/data.js";
-import { buildIndices } from "../src/indices.js";
+import { buildIndices, dayKey } from "../src/indices.js";
+import { pack } from "../src/archive.js";
 import { selectionChange, signedPercent } from "../src/performance.js";
 import { money } from "../src/chart.js";
 const items = requiredItems(data),
@@ -50,6 +51,14 @@ payloads["api.json"] = {
     ]),
   ),
 };
+const month = dayKey(latest).slice(0, 7);
+payloads[month + ".json"] = pack(snapshots, items);
+payloads["index.json"] = {
+  format: 1, level: 105, source: data.source, count: snapshots.length,
+  first: snapshots[0].time, last: latest, months: [month],
+  series: (await buildIndices(data, snapshots)).series,
+  tail: pack(snapshots.filter((s) => dayKey(s.time) === dayKey(latest)), items),
+};
 const script = await readFile("mwi-profit-indices.user.js", "utf8");
 const launchOptions = {
   executablePath:
@@ -72,7 +81,7 @@ async function configurePage(page) {
       window.GM_getValue = (k, d) =>
         k === "options"
           ? { minLevel: 1, minVolume: 0, tax: 0, requireVolume: false }
-          : d;
+          : JSON.parse(localStorage.getItem("gm:" + k) || "null") ?? d;
       window.GM_setValue = (k, v) =>
         localStorage.setItem("gm:" + k, JSON.stringify(v));
       window.mockOffline = false;
@@ -154,7 +163,9 @@ try {
   await checkDetails(false, 3);
   await page.locator(".card summary").first().click();
   await checkDetails(true, 3);
-  assert.match(await page.locator("tbody td").first().innerText(), /^挤奶 · /);
+  assert.match(await page.locator("tbody td").first().innerText(), /^(挤奶|采集|伐木) · /);
+  assert.equal(await page.evaluate(() => window.requests), 2);
+  assert.deepEqual(await page.evaluate(() => indexedDB.databases()), []);
   const defaultValues = await page.locator(".value").allTextContents();
   assert.ok(defaultValues.every((t) => t.includes("M")));
   const mode = page.getByRole("button", { name: /切换模式/ });
@@ -487,7 +498,7 @@ try {
           .waitFor();
         assert.equal(
           await persisted.evaluate(() => window.requests),
-          reopening ? 0 : items.length + 2,
+          reopening ? 0 : 2,
         );
         assert.equal(await persisted.locator(".chart svg").count(), 3);
       } finally {
