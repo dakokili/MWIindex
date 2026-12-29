@@ -797,7 +797,7 @@ SOFTWARE.
     };
   }
   var ARCHIVE_URL = "https://raw.githubusercontent.com/dakokili/MWIindex/market-data/";
-  var INDEX_INTERVAL = 3 * 3600 * 1e3;
+  var INDEX_INTERVAL = 3600 * 1e3;
   function marketReader(data) {
     const memory = /* @__PURE__ */ new Map();
     function read(key) {
