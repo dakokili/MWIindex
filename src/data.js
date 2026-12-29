@@ -5,11 +5,11 @@ export const HISTORY_BASE =
 export const CURRENT_URL =
   "https://raw.githubusercontent.com/Iceking233/mwi-market-data/main/docs/market/api.json";
 export const MANIFEST_URL = HISTORY_BASE + "manifest.json";
-export function requiredItems(data, options = DEFAULT_OPTIONS) {
+export function requiredItems(data, options = DEFAULT_OPTIONS, model = compileModel(data, options)) {
   return [
     ...new Set(
-      compileModel(data, options).flatMap((m) => [
-        m.main,
+      model.flatMap((m) => [
+        ...m.products,
         ...m.variants.flatMap((v) =>
           [...v.inputs, ...v.outputs].map((x) => x.id),
         ),

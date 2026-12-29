@@ -15,6 +15,8 @@ const header = `// ==UserScript==
 // @match        https://milkywayidlecn.com/*
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @grant        unsafeWindow
 // @connect      raw.githubusercontent.com
 // @noframes
@@ -22,7 +24,7 @@ const header = `// ==UserScript==
 // ==/UserScript==
 /* Includes Milkonomy-derived formulas and data, copyright (c) 2025 luyuhao.
 Source: https://github.com/Polokikiki/Milkonomy
-Snapshot: f0b9b315b70c0e2394be7ee1a57d2e9d86556d93
+Snapshot: ${JSON.parse(await readFile("data/milkonomy.json", "utf8")).source.commit}
 ${await readFile("vendor/Milkonomy-LICENSE", "utf8")}
 */`;
 await build({

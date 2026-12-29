@@ -6,7 +6,8 @@ import snapshots from "./fixtures/official-snapshots.json" with { type: "json" }
 import data from "../data/milkonomy.json" with { type: "json" };
 import { livePlayerState } from "./player-fixture.js";
 import { requiredItems } from "../src/data.js";
-import { buildIndices } from "../src/indices.js";
+import { buildIndices, dayKey } from "../src/indices.js";
+import { pack, compactIndex } from "../src/archive.js";
 import { selectionChange, signedPercent } from "../src/performance.js";
 import { money } from "../src/chart.js";
 const items = requiredItems(data),
@@ -50,6 +51,16 @@ payloads["api.json"] = {
     ]),
   ),
 };
+const month = dayKey(latest).slice(0, 7);
+payloads[month + ".json"] = pack(snapshots, items);
+payloads["version.json"] = { revision: "test" };
+payloads["index.json"] = compactIndex({
+  revision: "test",
+  format: 1, level: 105, source: data.source, count: snapshots.length,
+  first: snapshots[0].time, last: latest, months: [month],
+  series: (await buildIndices(data, snapshots)).series,
+  tail: pack(snapshots.filter((s) => dayKey(s.time) === dayKey(latest)), items),
+});
 const script = await readFile("mwi-profit-indices.user.js", "utf8");
 const launchOptions = {
   executablePath:
@@ -72,7 +83,7 @@ async function configurePage(page) {
       window.GM_getValue = (k, d) =>
         k === "options"
           ? { minLevel: 1, minVolume: 0, tax: 0, requireVolume: false }
-          : d;
+          : JSON.parse(localStorage.getItem("gm:" + k) || "null") ?? d;
       window.GM_setValue = (k, v) =>
         localStorage.setItem("gm:" + k, JSON.stringify(v));
       window.mockOffline = false;
@@ -143,7 +154,7 @@ try {
     assert.ok(count > 0 && count <= 5);
     assert.match(
       await detail.locator("summary").innerText(),
-      new RegExp(`（${count} 种）`),
+      new RegExp(`（${count} 项）`),
     );
   }
   await page.getByRole("button", { name: "挤奶", exact: true }).click();
@@ -154,6 +165,9 @@ try {
   await checkDetails(false, 3);
   await page.locator(".card summary").first().click();
   await checkDetails(true, 3);
+  assert.match(await page.locator("tbody td").first().innerText(), /^(挤奶|采集|伐木) · /);
+  assert.equal(await page.evaluate(() => window.requests), 2);
+  assert.deepEqual(await page.evaluate(() => indexedDB.databases()), []);
   const defaultValues = await page.locator(".value").allTextContents();
   assert.ok(defaultValues.every((t) => t.includes("M")));
   const mode = page.getByRole("button", { name: /切换模式/ });
@@ -419,6 +433,42 @@ try {
   await page.getByText("行情与指数已更新。", { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.requests), 0);
   assert.equal(await page.locator(".chart svg").count(), 3);
+  // Cleanup must be opt-in and scoped to this script, even on a shared game origin.
+  await page.evaluate(async () => {
+    for (const name of ["mwi-profit-indices", "other-game-storage"]) {
+      await new Promise((resolve, reject) => {
+        const open = indexedDB.open(name, 1);
+        open.onupgradeneeded = () => {
+          open.result.createObjectStore("cache").put([{ time: 1, prices: {} }], "snapshots");
+        };
+        open.onsuccess = () => { open.result.close(); resolve(); };
+        open.onerror = () => reject(open.error);
+      });
+    }
+  });
+  await page.locator(".settings summary").click();
+  const clean = page.getByRole("button", { name: "清理旧版行情缓存" });
+  for (const confirm of [false, true]) {
+    const dialog = page.waitForEvent("dialog");
+    const click = clean.click();
+    const prompt = await dialog;
+    assert.match(prompt.message(), /旧缓存共 1 个时点/);
+    if (confirm) await prompt.accept();
+    else await prompt.dismiss();
+    await click;
+  }
+  await page.getByText("旧版行情缓存已清理。", { exact: true }).waitFor();
+  const counts = await page.evaluate(async () => Promise.all(
+    ["mwi-profit-indices", "other-game-storage"].map((name) => new Promise((resolve) => {
+      const r = indexedDB.open(name);
+      r.onsuccess = () => {
+        const q = r.result.transaction("cache").objectStore("cache").count();
+        q.onsuccess = () => { r.result.close(); resolve(q.result); };
+      };
+    })),
+  ));
+  assert.deepEqual(counts, [0, 1]);
+  await page.locator(".settings summary").click();
   // Manual refresh checks the two small endpoints, not every history shard.
   await page.getByRole("button", { name: "刷新行情", exact: true }).click();
   await page.waitForFunction(() => {
@@ -486,7 +536,7 @@ try {
           .waitFor();
         assert.equal(
           await persisted.evaluate(() => window.requests),
-          reopening ? 0 : items.length + 2,
+          reopening ? 0 : 2,
         );
         assert.equal(await persisted.locator(".chart svg").count(), 3);
       } finally {

@@ -2,7 +2,7 @@ import data from "../data/milkonomy.json";
 import css from "./style.css";
 import { SKILLS, GROUPS, DEFAULT_OPTIONS } from "./model.js";
 import { buildIndices, aggregate, dayKey, DAY } from "./indices.js";
-import { storage, loadHistory } from "./transport.js";
+import { marketReader, legacySnapshots, clearLegacy } from "./transport.js";
 import { renderChart, money } from "./chart.js";
 import { selectionChange, signedPercent } from "./performance.js";
 
@@ -28,7 +28,7 @@ export function mount() {
   document.body.append(host);
   const shadow = host.attachShadow({ mode: "open" });
   shadow.append(node("style", {}, css));
-  const cache = storage();
+  const readMarket = marketReader(data);
   let result = null,
     source = null,
     busy = false,
@@ -55,7 +55,7 @@ export function mount() {
   const subtitle = node(
     "p",
     { class: "muted" },
-    "默认配装 · 最佳饮食 · 税后期望收益 / M每日（百万金币）",
+    "默认配装 105 级 · 最佳饮食 · 税后期望收益 / M每日（百万金币）",
   );
   title.append(
     node("p", { class: "eyebrow" }, "MILKY WAY IDLE · MARKET INDICES"),
@@ -94,7 +94,7 @@ export function mount() {
     render();
   });
   const refresh = button("刷新行情", () => refreshData(true));
-  refresh.title = "立即检查历史目录和最新报价，仅下载缺失或已变化的历史分片";
+  refresh.title = "立即检查仓库归档和最新报价";
   const updateEquipment = button("更新装备数据", () =>
     refreshData(false, true, true),
   );
@@ -154,19 +154,19 @@ export function mount() {
     );
   panel.append(tabs);
   const settings = node("details", { class: "settings" });
-  settings.append(node("summary", {}, "选品规则与计算口径"));
+  settings.append(node("summary", {}, "行动筛选与计算口径"));
   settings.append(
     node(
       "p",
       { class: "muted" },
-      "固定最低行动等级 20、每日已观测成交量至少 10,000，不设价差或覆盖率门槛。每个行业最多 3 种，按日均利润选品；仅冲泡按利润排名 50% + 成交量排名 50% 选品。综合指数从所属行业入选品种中按日均利润取前 5 种，品种等权，不足时按实际数量。每天独立选品，再用同一篮子计算当天开高低收。",
+      "按行动计算日均净利润，最低等级 20。普通产物的日成交量按物品去重合计，至少 10,000 件。区域采集按各项掉率折算，普通和稀有掉落分别计价。各技能取前 3 项，仅冲泡将利润和成交量排名各计 50%。综合指数从入选行动中按利润取前 5 项，等权计算。每天使用固定成分计算开高低收。",
     ),
   );
   settings.append(
     node(
       "p",
       { class: "muted" },
-      "产物、精华、开箱收益按买一；原料和饮食按卖一（有金币商店价时取更低值）。卖出税率固定 4%。默认模式：100 级、80 级工具 +10、房屋 4 级、特殊装备 +10，逐样本选最佳饮食。玩家模式：使用当前角色等级、装备/房屋等增益及所选饮食，只纳入该技能基础等级可生产的品种，假定饮食持续补充。换装后点击“更新装备数据”。两种模式均含随机收入期望。",
+      "产物、精华、开箱收益按买一；原料和饮食按卖一（有金币商店价时取更低值）。卖出税率固定 4%。默认模式：105 级、80 级工具 +10、房屋 4 级、特殊装备 +10，逐样本选最佳饮食。玩家模式：使用当前角色等级、装备/房屋等增益及所选饮食，只纳入该技能基础等级可执行的行动，假定饮食持续补充。换装后点击“更新装备数据”。两种模式均含随机收入期望。",
     ),
   );
   settings.append(
@@ -176,11 +176,45 @@ export function mount() {
       `规则快照：${data.source.gameVersion} / Milkonomy ${data.source.commit.slice(0, 8)}。旧行情统一按此规则回算；并非当时角色实际收益。金币开箱估值税口径沿用 Milkonomy。`,
     ),
   );
+  const legacyStatus = node("p", { class: "muted", role: "status" });
+  const cleanup = button("清理旧版行情缓存", async () => {
+    if (!source?.result) {
+      legacyStatus.textContent = "请先在默认模式成功载入仓库日线。";
+      return;
+    }
+    try {
+      const old = await legacySnapshots();
+      if (!old.length) {
+        legacyStatus.textContent = "未发现旧版行情快照。";
+        return;
+      }
+      if (!window.confirm(`旧缓存共 ${old.length} 个时点。仓库可能缺少本地独有样本。清理会永久删除本脚本旧版缓存，建议先导出备份。继续清理？`)) return;
+      await clearLegacy();
+      legacyStatus.textContent = "旧版行情缓存已清理。";
+    } catch (e) {
+      legacyStatus.textContent = "清理失败：" + e.message;
+    }
+  });
+  const backup = button("导出旧版行情备份", async () => {
+    try {
+      const old = await legacySnapshots();
+      if (!old.length) {
+        legacyStatus.textContent = "未发现旧版行情快照。";
+        return;
+      }
+      const url = URL.createObjectURL(new Blob([JSON.stringify(old)], { type: "application/json" }));
+      node("a", { href: url, download: "mwi-history-backup.json" }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      legacyStatus.textContent = "导出失败：" + e.message;
+    }
+  });
+  settings.append(backup, cleanup, legacyStatus);
   panel.append(settings);
   const status = node(
     "p",
     { class: "status", role: "status", "aria-live": "polite" },
-    "首次展开下载历史行情；之后复用本地缓存，历史每 6 小时检查、最新报价每 5 分钟检查。可点击“刷新行情”立即检查。",
+    "默认模式读取仓库日线，玩家模式按月读取行情。可点击“刷新行情”立即检查。",
   );
   const warnings = node("div"),
     info = node("p", { class: "source-info muted" }),
@@ -189,7 +223,7 @@ export function mount() {
   const footer = node("footer");
   footer.append(
     document.createTextNode(
-      "报价红涨绿跌（按前收比较）· 单击K线或选择区间查看涨跌与期末成分 · 北京时间分日，周一开周。成交量仅含已抓取小时，不外推完整日量。日均为观测样本均值。最近 60 天读取日内历史，更早的每日中位数不用于K线；本地可逐步积累 400 天。 ",
+      "报价红涨绿跌（按前收比较）· 单击K线或选择区间查看涨跌与期末成分 · 北京时间分日，周一开周。成交量仅含已抓取小时，不外推完整日量。日均为观测样本均值。仓库按月累积原始行情，面板最多显示 400 天。 ",
     ),
   );
   footer.append(
@@ -240,9 +274,9 @@ export function mount() {
       table = node("table");
     const tr = node("tr");
     for (const t of [
-      "成分商品",
+      "成分行动",
       "日均利润",
-      "已观测量",
+      "普通产物成交量",
       "额外收入/日",
       options.profile ? "当前角色饮食" : "期末最佳饮食",
     ])
@@ -254,7 +288,7 @@ export function mount() {
     for (const m of members) {
       const row = node("tr");
       for (const [j, t] of [
-        data.items[m.main]?.zh || m.main,
+        `${SKILLS[m.skill]} · ${m.name}`,
         money(m.profit),
         m.volume === null
           ? "无成交量"
@@ -281,14 +315,14 @@ export function mount() {
         node(
           "p",
           { class: "empty" },
-          "行情已加载，但没有符合筛选规则且原料、产物及额外掉落报价完整的品种。请检查角色等级和数据源。",
+          "行情已加载，但没有符合筛选规则且原料、产物及额外掉落报价完整的行动。请检查角色等级和数据源。",
         ),
       );
       return;
     }
     const latest = Math.max(...allDates),
       cutoff = dayKey(latest - (range - 1) * DAY);
-    info.textContent = `行情日期 ${dayKey(result.first)} — ${dayKey(result.last)} · 有效指数截至 ${dayKey(latest)} · ${source?.snapshots.length || 0} 个行情时点 · 历史缺口不补价`;
+    info.textContent = `行情日期 ${dayKey(result.first)} — ${dayKey(result.last)} · 有效指数截至 ${dayKey(latest)} · ${source?.count ?? source?.snapshots?.length ?? 0} 个行情时点 · 历史缺口不补价`;
     for (const key of view === "overview" ? Object.keys(GROUPS) : [view]) {
       const allBars = aggregate(result.series[key], period),
         bars = allBars.filter((b) => dayKey(b.last) >= cutoff),
@@ -355,7 +389,7 @@ export function mount() {
         }
         const endDay = dayKey(b.last);
         const members = b.members;
-        summary.textContent = `${endDay} 成分与${options.profile ? "角色饮食" : "最佳饮食"}（${members.length} 种）`;
+        summary.textContent = `${endDay} 成分与${options.profile ? "角色饮食" : "最佳饮食"}（${members.length} 项）`;
         detailsTable(table, members);
       }
       card.append(stats, chart, detail);
@@ -390,15 +424,8 @@ export function mount() {
           ? { profile: updatePlayer ? readPlayer(data) : options.profile }
           : {}),
       };
-      const nextSource = await loadHistory(data, nextOptions, {
-        cache,
-        force,
-        progress: (t) => (status.textContent = t),
-      });
-      status.textContent = playerMode
-        ? "正在按当前角色配置重算每日成分…"
-        : "正在计算最佳饮食和每日成分…";
-      const nextResult = await buildIndices(
+      const nextSource = await readMarket(nextOptions, force, (t) => (status.textContent = t));
+      const nextResult = nextSource.result ?? await buildIndices(
         data,
         nextSource.snapshots,
         nextOptions,
@@ -411,7 +438,7 @@ export function mount() {
       modeBtn.textContent = `切换模式：${options.profile ? "当前玩家" : "默认配装"}`;
       subtitle.textContent = options.profile
         ? `${options.profile.name} · 当前配装与饮食 · M每日（百万金币）· 配置读取 ${new Date(options.profile.capturedAt).toLocaleTimeString()}，历史按此配置回算`
-        : "默认配装 · 最佳饮食 · 税后期望收益 / M每日（百万金币）";
+        : "默认配装 105 级 · 最佳饮食 · 税后期望收益 / M每日（百万金币）";
       status.textContent = source.warnings.length
         ? "行情已载入；部分请求使用缓存或存在数据提示。"
         : "行情与指数已更新。";

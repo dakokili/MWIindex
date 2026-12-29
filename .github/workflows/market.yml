@@ -1,0 +1,44 @@
+name: Publish market archive
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/market.yml"
+      - "scripts/archive.mjs"
+      - "src/**"
+      - "data/milkonomy.json"
+      - "package.json"
+permissions:
+  contents: write
+concurrency:
+  group: market-archive
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Refresh public prices and daily bars
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin market-data; then
+            git fetch --depth=1 origin market-data
+            git worktree add --detach archive FETCH_HEAD
+          else
+            git worktree add --detach archive HEAD
+            git -C archive switch --orphan market-data
+          fi
+          node scripts/archive.mjs archive
+          git -C archive add .
+          if ! git -C archive diff --cached --quiet; then
+            git -C archive commit -m "Update public market history and default action indices"
+            git -C archive push origin HEAD:market-data
+          fi

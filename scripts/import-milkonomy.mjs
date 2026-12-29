@@ -15,6 +15,30 @@ const translations = Object.fromEntries(
     ...zhSource.matchAll(/^\s*"((?:[^"\\]|\\.)*)":\s*"((?:[^"\\]|\\.)*)"/gm),
   ].map((m) => [JSON.parse(`"${m[1]}"`), JSON.parse(`"${m[2]}"`)]),
 );
+// Some gathering targets and zones have no item translation.
+const actionNames = {
+  "Holy Cow": "神圣奶牛",
+  "Azure Cow": "蔚蓝奶牛",
+  "Burble Cow": "深紫奶牛",
+  "Crimson Cow": "绛红奶牛",
+  "Verdant Cow": "翠绿奶牛",
+  "Cow": "奶牛",
+  "Unicow": "彩虹奶牛",
+  "Arcane Tree": "神秘树",
+  "Cedar Tree": "雪松树",
+  "Ginkgo Tree": "银杏树",
+  "Purpleheart Tree": "紫心树",
+  "Redwood Tree": "红杉树",
+  "Birch Tree": "白桦树",
+  "Tree": "树",
+  "Asteroid Belt": "小行星带",
+  "Burble Beach": "深紫海滩",
+  "Misty Forest": "迷雾森林",
+  "Olympus Mons": "奥林匹斯山",
+  "Silly Cow Valley": "傻牛谷",
+  "Farmland": "农田",
+  "Shimmering Lake": "闪光湖"
+};
 const skills = [
   "milking",
   "foraging",
@@ -114,7 +138,7 @@ const data = {
     gameTimestamp: game.versionTimestamp,
   },
   defaults: {
-    level: 100,
+    level: 105,
     enhance: 10,
     house: 4,
     allHouseCount: 10,
@@ -127,7 +151,7 @@ const data = {
   actions: actions.map((a) => ({
     id: a.hrid,
     skill: a.type.split("/").at(-1),
-    name: translations[a.name] || a.name,
+    name: actionNames[a.name] || translations[a.name] || a.name,
     level: a.levelRequirement.level,
     seconds: a.baseTimeCost / 1e9,
     inputs: a.inputItems || [],
