@@ -607,6 +607,21 @@ SOFTWARE.
       ).concat(recent.series[key]);
     return { ...result, series: updated, last: current.time };
   }
+  function expandIndex(file) {
+    const series = {};
+    for (const key of seriesKeys)
+      series[key] = file.series[key].map(({ members, ...bar }) => ({
+        ...bar,
+        members: members.map(([id, profit, volume, score, rareIncome]) => ({
+          ...file.catalog[id],
+          profit,
+          volume,
+          score,
+          rareIncome
+        }))
+      }));
+    return { ...file, series };
+  }
 
   // src/transport.js
   var HISTORY_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
@@ -825,16 +840,23 @@ SOFTWARE.
       let index, current;
       const cached = read("dailyIndex");
       try {
-        index = validateIndex(cached?.value, data);
+        index = validateIndex(expandIndex(cached.value), data);
       } catch {
       }
       if (force || !index || !isFresh(cached.checkedAt, now, INDEX_INTERVAL)) {
         progress("\u8BFB\u53D6\u4ED3\u5E93\u65E5\u7EBF\u2026");
         try {
-          const fresh = validateIndex(await request(ARCHIVE_URL + "index.json"), data);
-          if (index && fresh.last < index.last) throw new Error("\u5F52\u6863\u65E5\u671F\u56DE\u9000");
-          index = fresh;
-          save("dailyIndex", { value: index, checkedAt: now }, warnings);
+          const version2 = index && await request(ARCHIVE_URL + "version.json");
+          if (index && version2.revision === index.revision) {
+            save("dailyIndex", { value: cached.value, checkedAt: now }, warnings);
+          } else {
+            const file = await request(ARCHIVE_URL + "index.json");
+            const fresh = validateIndex(expandIndex(file), data);
+            if (index && fresh.last < index.last) throw new Error("\u5F52\u6863\u65E5\u671F\u56DE\u9000");
+            if (version2 && fresh.revision !== version2.revision) throw new Error("\u5F52\u6863\u6B63\u5728\u540C\u6B65\uFF0C\u8BF7\u7A0D\u540E\u5237\u65B0");
+            index = fresh;
+            save("dailyIndex", { value: file, checkedAt: now }, warnings);
+          }
         } catch (e) {
           warnings.push("\u4ED3\u5E93\u65E5\u7EBF\u8BFB\u53D6\u5931\u8D25\uFF0C\u4F7F\u7528\u5907\u7528\u6570\u636E\uFF1A" + e.message);
         }
@@ -883,10 +905,10 @@ SOFTWARE.
       try {
         const lists = await mapLimit(index.months, 3, async (month) => {
           const entry = monthly.get(month);
-          if (!force && entry?.last === index.last) return entry.rows;
+          if (!force && entry?.revision === index.revision) return entry.rows;
           const rows = unpack(await request(ARCHIVE_URL + month + ".json"));
           if (rows.some((s) => !dayKey(s.time).startsWith(month))) throw new Error("\u6708\u4EFD\u4E0D\u5339\u914D");
-          monthly.set(month, { last: index.last, rows });
+          monthly.set(month, { revision: index.revision, rows });
           return rows;
         });
         const snapshots = mergeSnapshots(...lists, unpack(index.tail), last > index.last ? [current] : []).filter((s) => s.time <= last && inWindow(s.time, last));
