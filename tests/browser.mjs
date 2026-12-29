@@ -446,13 +446,33 @@ try {
       });
     }
   });
-  await page.locator(".settings summary").click();
+  const reminder = page.getByRole("dialog", { name: "发现旧版行情缓存" });
+  for (const later of [true, false]) {
+    await page.reload();
+    await page.addScriptTag({ content: script });
+    await reminder.waitFor();
+    assert.equal(await reminder.getByText("旧版使用了过多网页缓存，会导致游戏告警", { exact: true }).count(), 1);
+    assert.equal(await page.evaluate(() => window.requests), 0);
+    assert.equal(await page.locator("section.panel").isVisible(), false);
+    await reminder.getByRole("button", {
+      name: later ? "稍后提醒" : "前往备份与清理",
+    }).click();
+    await reminder.waitFor({ state: "hidden" });
+  }
+  await page.getByText("行情与指数已更新。", { exact: true }).waitFor();
+  const backupFile = page.waitForEvent("download");
+  await page.getByRole("button", { name: "导出旧版行情备份" }).click();
+  const saved = await backupFile;
+  assert.equal(saved.suggestedFilename(), "mwi-history-backup.json");
+  assert.deepEqual(JSON.parse(await readFile(await saved.path(), "utf8")), [
+    { time: 1, prices: {} },
+  ]);
   const clean = page.getByRole("button", { name: "清理旧版行情缓存" });
   for (const confirm of [false, true]) {
     const dialog = page.waitForEvent("dialog");
     const click = clean.click();
     const prompt = await dialog;
-    assert.match(prompt.message(), /旧缓存共 1 个时点/);
+    assert.match(prompt.message(), /永久删除本脚本旧版行情缓存/);
     if (confirm) await prompt.accept();
     else await prompt.dismiss();
     await click;
@@ -478,11 +498,34 @@ try {
     );
   });
   assert.equal(await page.evaluate(() => window.requests), 2);
+  // An interrupted download can leave shards without a merged snapshot.
+  await page.evaluate(async () => new Promise((resolve, reject) => {
+    const r = indexedDB.open("mwi-profit-indices");
+    r.onsuccess = () => {
+      const tx = r.result.transaction("cache", "readwrite");
+      tx.objectStore("cache").put({ data: { rows: [42] } }, "shard:/items/milk");
+      tx.oncomplete = () => { r.result.close(); resolve(); };
+      tx.onabort = () => reject(tx.error);
+    };
+  }));
+  await page.reload();
+  await page.addScriptTag({ content: script });
+  await reminder.getByText("前往备份与清理").click();
+  await page.getByText("行情与指数已更新。", { exact: true }).waitFor();
+  const partial = page.waitForEvent("download");
+  await page.getByRole("button", { name: "导出旧版行情备份" }).click();
+  assert.deepEqual(JSON.parse(await readFile(await (await partial).path(), "utf8")), [
+    { key: "shard:/items/milk", value: { data: { rows: [42] } } },
+  ]);
+  page.once("dialog", (dialog) => dialog.accept());
+  await clean.click();
+  await page.getByText("旧版行情缓存已清理。", { exact: true }).waitFor();
   // Offline fresh caches need no connection; an explicit refresh discloses failure.
   await page.reload();
   await page.evaluate(() => (window.mockOffline = true));
   await page.addScriptTag({ content: script });
   await page.getByRole("button", { name: "◈ 利润指数" }).click();
+  assert.equal(await reminder.count(), 0);
   await page.getByText("行情与指数已更新。", { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.requests), 0);
   await page.getByRole("button", { name: "刷新行情", exact: true }).click();

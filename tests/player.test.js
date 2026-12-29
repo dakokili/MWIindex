@@ -47,6 +47,31 @@ test("player uses actual levels, server equipment/house buffs and fixed selected
     0,
   );
 });
+test("artisan tea raises the selected skill's requirement by five, independent of concentration", () => {
+  const state = playerState();
+  const slots = state.actionTypeDrinkSlotsMap;
+  const models = (level) => {
+    state.characterSkillMap["/skills/cheesesmithing"].level = level;
+    const profile = normalizePlayer(state, data);
+    return compileModel(data, { ...DEFAULT_OPTIONS, profile });
+  };
+  const cheese = (model) => model.action.id.endsWith("/eternal_cheese");
+  assert.ok(models(100).some(cheese));
+  slots["/action_types/cheesesmithing"] = [{ itemHrid: "/items/artisan_tea" }];
+  const below = models(104);
+  assert.ok(!below.some(cheese));
+  assert.ok(below.some((m) => m.action.id.endsWith("/ancient_lumber")));
+  for (const level of [105, 106]) {
+    const { action, variants: [variant] } = models(level).find(cheese);
+    const expected = (3600 / Math.max(3, action.seconds)) * (1 + (level - 105) / 100);
+    assert.ok(Math.abs(variant.actionsPH - expected) < 1e-8);
+    const milk = variant.inputs.find((i) => i.id === "/items/eternal_milk");
+    assert.ok(Math.abs(milk.rate - expected * 2 * (1 - 0.12)) < 1e-8);
+  }
+  slots["/action_types/cheesesmithing"] = [];
+  assert.ok(models(104).some(cheese));
+});
+
 test("Map-shaped game state, changing equipment, rooms, levels and empty drink slots are read afresh", () => {
   const state = playerState();
   state.characterSkillMap = new Map(Object.entries(state.characterSkillMap));

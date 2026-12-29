@@ -29,13 +29,22 @@ const COIN = "/items/coin";
 const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length;
 export { mean };
 
+// Action requirements are fixed. Drink concentration affects production buffs.
+function requiredLevel(data, action, diet = []) {
+  let level = action.level;
+  for (const id of diet)
+    for (const buff of data.items[id].consumable.buffs)
+      if (buff.typeHrid === "/buff_types/action_level") level += buff.flatBoost;
+  return level;
+}
+
 export function candidates(data, options = DEFAULT_OPTIONS) {
   return data.actions.filter((a) => {
+    const player = options.profile?.skills[a.skill];
     if (
       !SKILLS[a.skill] ||
       a.level < DEFAULT_OPTIONS.minLevel ||
-      a.level >
-        (options.profile?.skills[a.skill]?.level ?? data.defaults.level) ||
+      requiredLevel(data, a, player?.diet) > (player?.level ?? data.defaults.level) ||
       a.upgrade
     )
       return false;
@@ -147,7 +156,6 @@ export function compileVariant(
       const type = buff.typeHrid.split("/").at(-1),
         scale = 1 + b.concentration;
       if (type === `${action.skill}_level`) b.Level += buff.flatBoost * scale;
-      else if (type === "action_level") b.Level -= buff.flatBoost * scale;
       else if (buffKeys[type]) b[buffKeys[type]] += buff.flatBoost * scale;
     }
   const efficiency =
@@ -156,7 +164,7 @@ export function compileVariant(
       0,
       ((options.profile?.skills[action.skill].level ?? data.defaults.level) +
         b.Level -
-        action.level) *
+        requiredLevel(data, action, teaIds)) *
         0.01,
     ) +
     b.Efficiency;
