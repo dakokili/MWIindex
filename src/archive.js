@@ -68,3 +68,35 @@ export async function defaultResult(index, data, current) {
     ).concat(recent.series[key]);
   return { ...result, series: updated, last: current.time };
 }
+
+// Repeated actions, product lists and diet combinations dominate the daily file.
+// Store them once, preserving full precision and the public JSON export schema.
+export function compactIndex(index) {
+  const catalog = [], ids = new Map();
+  function encode(member) {
+    const { profit, volume, score, rareIncome, ...description } = member;
+    const key = JSON.stringify(description);
+    if (!ids.has(key)) {
+      ids.set(key, catalog.length);
+      catalog.push(description);
+    }
+    return [ids.get(key), profit, volume, score, rareIncome];
+  }
+  const series = {};
+  for (const key of seriesKeys)
+    series[key] = index.series[key].map(({ members, ...bar }) =>
+      ({ ...bar, members: members.map(encode) }));
+  return { ...index, series, catalog };
+}
+
+export function expandIndex(file) {
+  const series = {};
+  for (const key of seriesKeys)
+    series[key] = file.series[key].map(({ members, ...bar }) => ({
+      ...bar,
+      members: members.map(([id, profit, volume, score, rareIncome]) => ({
+        ...file.catalog[id], profit, volume, score, rareIncome,
+      })),
+    }));
+  return { ...file, series };
+}

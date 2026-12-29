@@ -10,7 +10,7 @@ import {
   mapLimit,
 } from "./data.js";
 import { DAY, dayKey } from "./indices.js";
-import { defaultResult, validateIndex, inWindow, unpack } from "./archive.js";
+import { defaultResult, expandIndex, validateIndex, inWindow, unpack } from "./archive.js";
 // History shards contain the entire retention window, not an append-only delta.
 // Check them less often than the small current snapshot; manual refresh bypasses
 // these timers but still reuses shards whose manifest metadata has not changed.
@@ -274,17 +274,24 @@ export function marketReader(data) {
     let index, current;
     const cached = read("dailyIndex");
     try {
-      index = validateIndex(cached?.value, data);
+      index = validateIndex(expandIndex(cached.value), data);
     } catch {
       // Older rules must not be combined with the new formula.
     }
     if (force || !index || !isFresh(cached.checkedAt, now, INDEX_INTERVAL)) {
       progress("读取仓库日线…");
       try {
-        const fresh = validateIndex(await request(ARCHIVE_URL + "index.json"), data);
-        if (index && fresh.last < index.last) throw new Error("归档日期回退");
-        index = fresh;
-        save("dailyIndex", { value: index, checkedAt: now }, warnings);
+        const version = index && await request(ARCHIVE_URL + "version.json");
+        if (index && version.revision === index.revision) {
+          save("dailyIndex", { value: cached.value, checkedAt: now }, warnings);
+        } else {
+          const file = await request(ARCHIVE_URL + "index.json");
+          const fresh = validateIndex(expandIndex(file), data);
+          if (index && fresh.last < index.last) throw new Error("归档日期回退");
+          if (version && fresh.revision !== version.revision) throw new Error("归档正在同步，请稍后刷新");
+          index = fresh;
+          save("dailyIndex", { value: file, checkedAt: now }, warnings);
+        }
       } catch (e) {
         warnings.push("仓库日线读取失败，使用备用数据：" + e.message);
       }
@@ -334,10 +341,10 @@ export function marketReader(data) {
     try {
       const lists = await mapLimit(index.months, 3, async (month) => {
         const entry = monthly.get(month);
-        if (!force && entry?.last === index.last) return entry.rows;
+        if (!force && entry?.revision === index.revision) return entry.rows;
         const rows = unpack(await request(ARCHIVE_URL + month + ".json"));
         if (rows.some((s) => !dayKey(s.time).startsWith(month))) throw new Error("月份不匹配");
-        monthly.set(month, { last: index.last, rows });
+        monthly.set(month, { revision: index.revision, rows });
         return rows;
       });
       const snapshots = mergeSnapshots(...lists, unpack(index.tail), last > index.last ? [current] : [])

@@ -7,7 +7,7 @@ import data from "../data/milkonomy.json" with { type: "json" };
 import { livePlayerState } from "./player-fixture.js";
 import { requiredItems } from "../src/data.js";
 import { buildIndices, dayKey } from "../src/indices.js";
-import { pack } from "../src/archive.js";
+import { pack, compactIndex } from "../src/archive.js";
 import { selectionChange, signedPercent } from "../src/performance.js";
 import { money } from "../src/chart.js";
 const items = requiredItems(data),
@@ -53,12 +53,14 @@ payloads["api.json"] = {
 };
 const month = dayKey(latest).slice(0, 7);
 payloads[month + ".json"] = pack(snapshots, items);
-payloads["index.json"] = {
+payloads["version.json"] = { revision: "test" };
+payloads["index.json"] = compactIndex({
+  revision: "test",
   format: 1, level: 105, source: data.source, count: snapshots.length,
   first: snapshots[0].time, last: latest, months: [month],
   series: (await buildIndices(data, snapshots)).series,
   tail: pack(snapshots.filter((s) => dayKey(s.time) === dayKey(latest)), items),
-};
+});
 const script = await readFile("mwi-profit-indices.user.js", "utf8");
 const launchOptions = {
   executablePath:
@@ -431,6 +433,37 @@ try {
   await page.getByText("行情与指数已更新。", { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.requests), 0);
   assert.equal(await page.locator(".chart svg").count(), 3);
+  // Cleanup must be opt-in and scoped to this script, even on a shared game origin.
+  await page.evaluate(async () => {
+    for (const name of ["mwi-profit-indices", "other-game-storage"]) {
+      await new Promise((resolve, reject) => {
+        const open = indexedDB.open(name, 1);
+        open.onupgradeneeded = () => {
+          open.result.createObjectStore("cache").put([{ time: 1, prices: {} }], "snapshots");
+        };
+        open.onsuccess = () => { open.result.close(); resolve(); };
+        open.onerror = () => reject(open.error);
+      });
+    }
+  });
+  await page.locator(".settings summary").click();
+  const clean = page.getByRole("button", { name: "清理旧版行情缓存" });
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await clean.click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await clean.click();
+  await page.getByText("旧版行情缓存已清理。", { exact: true }).waitFor();
+  const counts = await page.evaluate(async () => Promise.all(
+    ["mwi-profit-indices", "other-game-storage"].map((name) => new Promise((resolve) => {
+      const r = indexedDB.open(name);
+      r.onsuccess = () => {
+        const q = r.result.transaction("cache").objectStore("cache").count();
+        q.onsuccess = () => { r.result.close(); resolve(q.result); };
+      };
+    })),
+  ));
+  assert.deepEqual(counts, [0, 1]);
+  await page.locator(".settings summary").click();
   // Manual refresh checks the two small endpoints, not every history shard.
   await page.getByRole("button", { name: "刷新行情", exact: true }).click();
   await page.waitForFunction(() => {

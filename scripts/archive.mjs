@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile, writeFile, readdir } from "node:fs/promises";
 import data from "../data/milkonomy.json" with { type: "json" };
 import {
@@ -5,7 +6,7 @@ import {
   normalizeShards, normalizeCurrent, mergeSnapshots, mapLimit,
 } from "../src/data.js";
 import { buildIndices, dayKey } from "../src/indices.js";
-import { pack, unpack, validateIndex, inWindow, seriesKeys } from "../src/archive.js";
+import { pack, unpack, compactIndex, validateIndex, inWindow, seriesKeys } from "../src/archive.js";
 
 const dir = process.argv[2];
 if (!dir) throw new Error("Provide the market-data checkout directory");
@@ -117,5 +118,8 @@ const index = validateIndex({
   months: [...new Set(windowRows.map(monthOf))],
   tail: pack(windowRows.filter((s) => dayKey(s.time) === dayKey(last)), items),
 }, data);
-await save("index.json", index);
+const file = compactIndex(index);
+const revision = createHash("sha256").update(JSON.stringify(file)).digest("hex");
+await save("index.json", { ...file, revision });
+await save("version.json", { revision, last, count: index.count });
 console.log(items.length, "items,", months.length, "months,", index.count, "window snapshots through", last);
