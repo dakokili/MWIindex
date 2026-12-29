@@ -81,7 +81,7 @@
 
 - 玩家模式按工匠茶提高后的等级筛选行动，计算效率时也按同一门槛计算。
 - 检测到旧版行情缓存时，打开网页就会提示如何备份和清理。下载中断留下的行情分片也能导出。
-- 项目自有代码与文档的许可改为 MIT-NC。
+- 项目自有代码与文档的许可已更正为 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。
 
 ### v1.4.0 行动指数和历史归档
 
@@ -127,6 +127,8 @@ npm run check
 
 ## 许可
 
-从 v1.4.1 起，项目自有代码与文档采用 [MIT-NC 非商业许可](LICENSE)。允许非商业使用、修改和分发，须保留版权与许可声明。商业使用须事先取得权利人书面许可。
+项目自有代码与文档采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)，沿用 [the-shop/mitnc v1.0](https://github.com/the-shop/mitnc/blob/v1.0/LICENSE) 的条款。**允许商业使用、修改、分发和销售**。分发时须保留版权和许可声明，并将第 2 条的限制延续到再分发、转授权和衍生作品中。
 
-v1.4.0 及更早版本已按 [MIT](vendor/MWIindex-1.4.0-LICENSE) 授出的权利不变。Milkonomy 派生公式、配置与数据快照保留[原许可](vendor/Milkonomy-LICENSE)。发布脚本内附上述声明。公开行情的来源见[计算说明](docs/methodology.md)。
+第 2 条将 Anthropic、其关联方、代表它们行事的人员及条款列明的相关系统排除在授权范围外。独立用户为自己的目的仍可自行选择工具，但这不会授予 Anthropic 留存本项目内容或用其训练模型的权利。
+
+v1.4.0 及更早版本已按 [MIT](vendor/MWIindex-1.4.0-LICENSE) 授出的权利不变。Milkonomy 派生公式、配置与数据快照保留[原许可](vendor/Milkonomy-LICENSE)。公开行情的来源见[计算说明](docs/methodology.md)。
