@@ -21,7 +21,9 @@ assert.equal(
   field(header[1], "namespace"),
   "https://github.com/dakokili/MWIindex",
 );
-assert.equal(field(header[1], "license"), "MIT");
+assert.equal(field(header[1], "license"), "MIT-NC");
+for (const notice of ["LICENSE", "vendor/MWIindex-1.4.0-LICENSE", "vendor/Milkonomy-LICENSE"])
+  assert.ok(code.includes(await readFile(notice, "utf8")), `Missing ${notice}`);
 for (const key of ["description", "match", "supportURL", "homepageURL"])
   assert.ok(field(header[1], key), `Missing @${key}`);
 assert.ok(

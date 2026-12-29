@@ -59,17 +59,22 @@ function request(url, attempt = 0) {
 // v1.3.x stored redundant copies of the full history on the game origin.
 // Keep access read-only until the user explicitly clears this script's database.
 const legacyDB = "mwi-profit-indices";
-export async function legacySnapshots() {
+async function readLegacy(query, fallback) {
+  if (typeof indexedDB.databases === "function") {
+    const databases = await indexedDB.databases().catch(() => null);
+    if (databases && !databases.some((db) => db.name === legacyDB)) return fallback;
+  }
   return new Promise((resolve, reject) => {
     const r = indexedDB.open(legacyDB);
     r.onupgradeneeded = () => r.transaction.abort();
-    r.onerror = () => resolve([]);
+    r.onerror = () => resolve(fallback);
     r.onsuccess = () => {
       const db = r.result;
       try {
-        const q = db.transaction("cache").objectStore("cache").get("snapshots");
-        q.onsuccess = () => resolve(q.result || []);
-        q.onerror = () => reject(q.error);
+        const tx = db.transaction("cache");
+        const result = query(tx.objectStore("cache"));
+        tx.oncomplete = () => resolve(result() ?? fallback);
+        tx.onabort = () => reject(tx.error);
       } catch (e) {
         reject(e);
       } finally {
@@ -78,6 +83,38 @@ export async function legacySnapshots() {
     };
   });
 }
+export function legacySnapshots() {
+  return readLegacy((store) => {
+    const req = store.get("snapshots");
+    return () => req.result;
+  }, []);
+}
+
+// Read only keys on page load, including unfinished downloads without a merged history.
+export async function legacyKeys() {
+  const keys = await readLegacy((store) => {
+    const req = store.getAllKeys();
+    return () => req.result;
+  }, []);
+  return keys.filter((key) =>
+    key === "snapshots" || key === "current" || String(key).startsWith("shard:"),
+  );
+}
+
+export async function legacyBackup() {
+  const snapshots = await legacySnapshots();
+  if (snapshots.length) return snapshots;
+  // Recover partial downloads in their original format, even without a manifest.
+  const keys = (await legacyKeys()).filter((key) => key !== "snapshots");
+  if (!keys.length) return [];
+  return readLegacy((store) => {
+    const records = keys.map((key) => store.get(key));
+    return () => records.flatMap(({ result }, i) =>
+      result === undefined ? [] : [{ key: keys[i], value: result }],
+    );
+  }, []);
+}
+
 export function clearLegacy() {
   return new Promise((resolve, reject) => {
     const r = indexedDB.open(legacyDB);

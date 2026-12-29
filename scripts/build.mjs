@@ -20,8 +20,13 @@ const header = `// ==UserScript==
 // @grant        unsafeWindow
 // @connect      raw.githubusercontent.com
 // @noframes
-// @license      MIT
+// @license      MIT-NC
 // ==/UserScript==
+/* ${await readFile("LICENSE", "utf8")}
+*/
+/* Prior MWIindex code distributed through v1.4.0 retains its original notice.
+${await readFile("vendor/MWIindex-1.4.0-LICENSE", "utf8")}
+*/
 /* Includes Milkonomy-derived formulas and data, copyright (c) 2025 luyuhao.
 Source: https://github.com/Polokikiki/Milkonomy
 Snapshot: ${JSON.parse(await readFile("data/milkonomy.json", "utf8")).source.commit}

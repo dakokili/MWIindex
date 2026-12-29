@@ -1,6 +1,7 @@
 {
   "name": "mwi-profit-indices",
-  "version": "1.4.0",
+  "version": "1.4.1",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
   "scripts": {

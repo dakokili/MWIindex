@@ -329,3 +329,31 @@ footer {
   fill: #ffffff10;
   stroke: #80d8cf66;
 }
+
+dialog.legacy {
+  width: min(460px, 92vw);
+  background: #101827;
+  color: #e9eef7;
+  border: 1px solid #41506a;
+  border-radius: 15px;
+  padding: 20px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+dialog.legacy::backdrop {
+  background: #050c19aa;
+}
+.legacy h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.legacy ol {
+  padding-left: 22px;
+}
+.legacy li {
+  margin: 6px 0;
+}
+.legacy button:last-child {
+  background: #225c5a;
+  margin: 4px;
+}

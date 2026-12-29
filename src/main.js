@@ -2,7 +2,7 @@ import data from "../data/milkonomy.json";
 import css from "./style.css";
 import { SKILLS, GROUPS, DEFAULT_OPTIONS } from "./model.js";
 import { buildIndices, aggregate, dayKey, DAY } from "./indices.js";
-import { marketReader, legacySnapshots, clearLegacy } from "./transport.js";
+import { marketReader, legacyKeys, legacyBackup, clearLegacy } from "./transport.js";
 import { renderChart, money } from "./chart.js";
 import { selectionChange, signedPercent } from "./performance.js";
 
@@ -166,7 +166,7 @@ export function mount() {
     node(
       "p",
       { class: "muted" },
-      "产物、精华、开箱收益按买一；原料和饮食按卖一（有金币商店价时取更低值）。卖出税率固定 4%。默认模式：105 级、80 级工具 +10、房屋 4 级、特殊装备 +10，逐样本选最佳饮食。玩家模式：使用当前角色等级、装备/房屋等增益及所选饮食，只纳入该技能基础等级可执行的行动，假定饮食持续补充。换装后点击“更新装备数据”。两种模式均含随机收入期望。",
+      "产物、精华、开箱收益按买一；原料和饮食按卖一（有金币商店价时取更低值）。卖出税率固定 4%。默认模式：105 级、80 级工具 +10、房屋 4 级、特殊装备 +10，逐样本选最佳饮食。玩家模式：使用当前角色等级、装备/房屋等增益及所选饮食，假定饮食持续补充。选用工匠茶的技能，行动所需等级增加 5 级，基础等级不足时排除该行动。换装后点击“更新装备数据”。两种模式均含随机收入期望。",
     ),
   );
   settings.append(
@@ -183,12 +183,12 @@ export function mount() {
       return;
     }
     try {
-      const old = await legacySnapshots();
-      if (!old.length) {
-        legacyStatus.textContent = "未发现旧版行情快照。";
+      const keys = await legacyKeys();
+      if (!keys.length) {
+        legacyStatus.textContent = "未发现旧版行情缓存。";
         return;
       }
-      if (!window.confirm(`旧缓存共 ${old.length} 个时点。仓库可能缺少本地独有样本。清理会永久删除本脚本旧版缓存，建议先导出备份。继续清理？`)) return;
+      if (!window.confirm(`仓库可能缺少本地独有样本。清理会永久删除本脚本旧版行情缓存。请确认备份文件已保存。继续清理？`)) return;
       await clearLegacy();
       legacyStatus.textContent = "旧版行情缓存已清理。";
     } catch (e) {
@@ -197,7 +197,7 @@ export function mount() {
   });
   const backup = button("导出旧版行情备份", async () => {
     try {
-      const old = await legacySnapshots();
+      const old = await legacyBackup();
       if (!old.length) {
         legacyStatus.textContent = "未发现旧版行情快照。";
         return;
@@ -205,12 +205,43 @@ export function mount() {
       const url = URL.createObjectURL(new Blob([JSON.stringify(old)], { type: "application/json" }));
       node("a", { href: url, download: "mwi-history-backup.json" }).click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+      legacyStatus.textContent = "请在下载目录确认 mwi-history-backup.json 已保存，再清理缓存。";
     } catch (e) {
       legacyStatus.textContent = "导出失败：" + e.message;
     }
   });
   settings.append(backup, cleanup, legacyStatus);
   panel.append(settings);
+
+  async function remindLegacy() {
+    const keys = await legacyKeys().catch(() => []);
+    if (!keys.length || !host.isConnected) return;
+    const title = "发现旧版行情缓存";
+    const dialog = node("dialog", { class: "legacy", "aria-label": title });
+    const steps = node("ol");
+    steps.append(
+      node("li", {}, "打开「利润指数」里的「行动筛选与计算口径」，点击「导出旧版行情备份」。"),
+      node("li", {}, "在下载目录确认 mwi-history-backup.json 已保存。"),
+      node("li", {}, "等默认模式载入仓库日线后，点击「清理旧版行情缓存」并确认。"),
+    );
+    dialog.append(
+      node("h2", {}, title),
+      node("p", {}, "旧版使用了过多网页缓存，会导致游戏告警"),
+      steps,
+      node("p", {}, "部分时点可能只在本机，请先备份。只需清理本脚本的旧缓存，请勿清除整个网站的数据。"),
+      button("稍后提醒", () => dialog.close()),
+      button("前往备份与清理", () => {
+        dialog.close();
+        if (panel.hidden) toggle();
+        settings.open = true;
+        backup.focus();
+      }),
+    );
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    shadow.append(dialog);
+    dialog.showModal();
+  }
+  remindLegacy();
   const status = node(
     "p",
     { class: "status", role: "status", "aria-live": "polite" },
