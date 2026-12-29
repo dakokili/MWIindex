@@ -1,3 +1,9 @@
+# v1.4.0 行情和配方来源
+
+- [游戏行动表](https://github.com/Polokikiki/Milkonomy/blob/229bbc6576e4addd4c3b682b69a94db9ba637072/public/data/data.json)中，三个新采集行动同时包含基础产物、10% 普通掉落和 5% 同名稀有掉落。普通产量按 [GatherCalculator](https://github.com/Polokikiki/Milkonomy/blob/229bbc6576e4addd4c3b682b69a94db9ba637072/src/calculator/gather.ts) 的掉率和采集倍率折算。加工茶按行动内每个可加工的普通产物分别匹配配方。
+- [官方快照](https://www.milkywayidle.com/game_data/marketplace.json)、[Milkonomy 的 gh-pages 原始行情](https://github.com/Polokikiki/Milkonomy/blob/gh-pages/data/market.json)和 [Iceking233 原始格式快照](https://github.com/Iceking233/mwi-market-data/blob/main/docs/market/api.json)均使用 timestamp 和 marketData。只取强化等级 0，相同时间的同一商品优先用官方报价。仅有成交量或每日中位数的数据不能用于回填日内报价。
+- 首次回填读取 [上游逐时点 JSON](https://github.com/Iceking233/mwi-market-data/tree/main/docs/history/official/snapshots)，保留 2,568 个原始时点。后续按月归档，见[当前公式与缓存说明](methodology.md)。下方保留早期版本的调查记录，当时的接口可用性、版本和样本数不代表当前结果。
+
 # 数据源核验（2026-10-13）
 
 | 来源 | 核实到的数据 | 处理 |

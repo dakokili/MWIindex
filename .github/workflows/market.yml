@@ -4,7 +4,7 @@ on:
     - cron: "17 * * * *"
   workflow_dispatch:
   push:
-    branches: [main, release/action-indices-1.4.0]
+    branches: [main]
     paths:
       - ".github/workflows/market.yml"
       - "scripts/archive.mjs"
@@ -25,22 +25,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Prepare release bundle on the release branch
-        if: github.ref_name == 'release/action-indices-1.4.0'
-        run: |
-          npm ci
-          npm run build
-          npm test
-          npm run release:check
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add mwi-profit-indices.user.js
-          if ! git diff --cached --quiet; then
-            git commit -m "Build the v1.4.0 userscript"
-            git push origin HEAD:release/action-indices-1.4.0
-          fi
       - name: Refresh public prices and daily bars
-        if: hashFiles('scripts/archive.mjs') != ''
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
