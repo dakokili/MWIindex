@@ -21,7 +21,12 @@ assert.equal(
   field(header[1], "namespace"),
   "https://github.com/dakokili/MWIindex",
 );
-assert.equal(field(header[1], "license"), "MIT-NC");
+assert.equal(field(header[1], "license"), "MITNC-1.0");
+const license = await readFile("LICENSE", "utf8");
+assert.ok(license.startsWith("MIT + NO CLAUDE License (MITNC-1.0)\n"));
+assert.ok(license.includes("SPDX-License-Identifier: LicenseRef-MITNC-1.0"));
+assert.ok(license.includes("and/or sell copies of the Work"));
+assert.ok(license.includes("2. NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS."));
 for (const notice of ["LICENSE", "vendor/MWIindex-1.4.0-LICENSE", "vendor/Milkonomy-LICENSE"])
   assert.ok(code.includes(await readFile(notice, "utf8")), `Missing ${notice}`);
 for (const key of ["description", "match", "supportURL", "homepageURL"])

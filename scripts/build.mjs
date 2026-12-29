@@ -20,7 +20,7 @@ const header = `// ==UserScript==
 // @grant        unsafeWindow
 // @connect      raw.githubusercontent.com
 // @noframes
-// @license      MIT-NC
+// @license      MITNC-1.0
 // ==/UserScript==
 /* ${await readFile("LICENSE", "utf8")}
 */
