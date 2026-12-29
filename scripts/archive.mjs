@@ -26,39 +26,60 @@ async function get(url, retries = 2) {
 
 const files = await readdir(dir);
 const previous = files.includes("index.json") ? await read("index.json") : null;
-const manifest = validateManifest(await get(MANIFEST_URL));
 const items = requiredItems(data).sort();
-const archiveTime = manifest.latestSnapshot.timestamp;
-const repeat = previous?.archiveTime === archiveTime &&
-  previous?.source.commit === data.source.commit && previous?.format === 1;
-const shards = repeat ? [] : await mapLimit(items, 4, async (id) => {
-  const entry = manifest.items[id]?.variants?.["0"];
-  if (!entry) throw new Error("Missing manifest entry " + id);
-  const shard = await get(shardUrl(entry.path));
-  if (shard.itemHrid !== id || !shard.rows?.length ||
-      !shard.rows.some((r) => r.time === entry.latestTime))
-    throw new Error("Incomplete shard " + id);
-  return shard;
-});
-const current = normalizeCurrent(await get(CURRENT_URL), items);
-if (!Object.keys(current.prices).length) throw new Error("Empty latest snapshot");
-const latest = [current];
+const sameRules = previous?.source.commit === data.source.commit && previous?.format === 1;
+const latest = [];
+const officialURL = "https://www.milkywayidle.com/game_data/marketplace.json";
+const milkonomyURL = "https://raw.githubusercontent.com/Polokikiki/Milkonomy/gh-pages/data/market.json";
+for (const url of [officialURL, milkonomyURL, CURRENT_URL]) {
+  try {
+    const s = normalizeCurrent(await get(url, 0), items);
+    if (!Number.isSafeInteger(s.time) || s.time > Date.now() / 1000 + 300 ||
+        Object.keys(s.prices).length < items.length * 0.95)
+      throw new Error("Unexpected timestamp or insufficient quotes");
+    console.log(url, s.time);
+    latest.push(s);
+  } catch (e) {
+    console.warn("Skipping", url, e.message);
+  }
+}
+let archiveTime = previous?.archiveTime ?? 0;
+let history = [];
 try {
-  const official = normalizeCurrent(await get(
-    "https://www.milkywayidle.com/game_data/marketplace.json", 0,
-  ), items);
-  if (official.time > current.time && official.time <= Date.now() / 1000 + 300 &&
-      Object.keys(official.prices).length >= items.length * 0.95)
-    latest.push(official);
-  console.log("Official snapshot", official.time, "upstream archive", archiveTime);
+  const manifest = validateManifest(await get(MANIFEST_URL));
+  if (!sameRules || manifest.latestSnapshot.timestamp > archiveTime) {
+    const shards = await mapLimit(items, 4, async (id) => {
+      const entry = manifest.items[id]?.variants?.["0"];
+      if (!entry) throw new Error("Missing manifest entry " + id);
+      const shard = await get(shardUrl(entry.path));
+      if (shard.itemHrid !== id || !shard.rows?.some((r) => r.time === entry.latestTime))
+        throw new Error("Incomplete shard " + id);
+      return shard;
+    });
+    history = normalizeShards(shards, manifest);
+    archiveTime = manifest.latestSnapshot.timestamp;
+  }
 } catch (e) {
-  console.warn("Official snapshot unavailable, using archived quotes:", e.message);
+  if (!previous) throw e;
+  console.warn("Retrying archive sync next run:", e.message);
 }
-const incoming = mergeSnapshots(normalizeShards(shards, manifest), latest);
-if (repeat && previous.last >= incoming.at(-1).time) {
-  console.log("No newer snapshots; retaining", previous.count, "window snapshots");
-  process.exit(0);
+
+// Optional one-time import from the original snapshots, never daily medians.
+const originals = [];
+if (process.argv[3]) {
+  const root = process.argv[3];
+  const paths = (await readdir(root, { recursive: true })).filter((p) =>
+    /^\d{4}\/\d{2}\/\d{2}\/\d+\.json$/.test(p));
+  for (const path of paths.sort()) {
+    const payload = JSON.parse(await readFile(root + "/" + path, "utf8"));
+    const s = normalizeCurrent(payload, items);
+    if (!path.endsWith("/" + s.time + ".json")) throw new Error(path);
+    originals.push(s);
+  }
+  console.log("Original snapshots:", originals.length);
 }
+const incoming = mergeSnapshots(originals, history, latest.reverse());
+if (!incoming.length) throw new Error("No valid market response");
 const monthOf = (s) => dayKey(s.time).slice(0, 7);
 const months = [...new Set([
   ...files.filter((f) => /^\d{4}-\d\d.json$/.test(f)).map((f) => f.slice(0, 7)),
@@ -73,7 +94,6 @@ for (const month of months) {
   const path = month + ".json", barsPath = month + ".bars.json";
   const fresh = incoming.filter((s) => monthOf(s) === month);
   const exists = files.includes(path);
-  const sameRules = previous?.source.commit === data.source.commit && previous?.format === 1;
   if (!fresh.length && sameRules && month < dayKey(last - 400 * 86400).slice(0, 7)) continue;
   const old = exists ? await read(path) : null;
   const rows = mergeSnapshots(old ? unpack(old) : [], fresh);

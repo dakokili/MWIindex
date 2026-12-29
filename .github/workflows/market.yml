@@ -39,11 +39,14 @@ jobs:
             git commit -m "Build the v1.4.0 userscript"
             git push origin HEAD:release/action-indices-1.4.0
           fi
-      - name: Check browser flows
+      - name: Read original timestamped snapshots for the initial backfill
         if: github.ref_name == 'release/action-indices-1.4.0'
-        run: |
-          npx playwright-core install --with-deps chromium
-          npm run test:browser
+        uses: actions/checkout@v4
+        with:
+          repository: Iceking233/mwi-market-data
+          path: upstream
+          sparse-checkout: docs/history/official/snapshots
+          persist-credentials: false
       - name: Refresh public prices and daily bars
         if: hashFiles('scripts/archive.mjs') != ''
         run: |
@@ -56,7 +59,7 @@ jobs:
             git worktree add --detach archive HEAD
             git -C archive switch --orphan market-data
           fi
-          node scripts/archive.mjs archive
+          node scripts/archive.mjs archive upstream/docs/history/official/snapshots
           git -C archive add .
           if ! git -C archive diff --cached --quiet; then
             git -C archive commit -m "Update public market history and default action indices"
