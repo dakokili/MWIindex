@@ -243,7 +243,7 @@ export async function loadHistory(
 }
 
 export const ARCHIVE_URL = "https://raw.githubusercontent.com/dakokili/MWIindex/market-data/";
-const INDEX_INTERVAL = 3 * 3600 * 1000;
+const INDEX_INTERVAL = 3600 * 1000;
 
 export function marketReader(data) {
   const memory = new Map();

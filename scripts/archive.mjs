@@ -11,22 +11,27 @@ const dir = process.argv[2];
 if (!dir) throw new Error("Provide the market-data checkout directory");
 const read = async (file) => JSON.parse(await readFile(dir + "/" + file, "utf8"));
 const save = (file, value) => writeFile(dir + "/" + file, JSON.stringify(value) + "\n");
-async function get(url) {
+async function get(url, retries = 2) {
   for (let attempt = 0; ; attempt++) {
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(30000) });
       if (!r.ok) throw new Error(url + " HTTP " + r.status);
       return await r.json();
     } catch (e) {
-      if (attempt >= 2) throw e;
+      if (attempt >= retries) throw e;
       await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
     }
   }
 }
 
+const files = await readdir(dir);
+const previous = files.includes("index.json") ? await read("index.json") : null;
 const manifest = validateManifest(await get(MANIFEST_URL));
 const items = requiredItems(data).sort();
-const shards = await mapLimit(items, 4, async (id) => {
+const archiveTime = manifest.latestSnapshot.timestamp;
+const repeat = previous?.archiveTime === archiveTime &&
+  previous?.source.commit === data.source.commit && previous?.format === 1;
+const shards = repeat ? [] : await mapLimit(items, 4, async (id) => {
   const entry = manifest.items[id]?.variants?.["0"];
   if (!entry) throw new Error("Missing manifest entry " + id);
   const shard = await get(shardUrl(entry.path));
@@ -37,15 +42,30 @@ const shards = await mapLimit(items, 4, async (id) => {
 });
 const current = normalizeCurrent(await get(CURRENT_URL), items);
 if (!Object.keys(current.prices).length) throw new Error("Empty latest snapshot");
-const incoming = mergeSnapshots(normalizeShards(shards, manifest), [current]);
+const latest = [current];
+try {
+  const official = normalizeCurrent(await get(
+    "https://www.milkywayidle.com/game_data/marketplace.json", 0,
+  ), items);
+  if (official.time > current.time && official.time <= Date.now() / 1000 + 300 &&
+      Object.keys(official.prices).length >= items.length * 0.95)
+    latest.push(official);
+  console.log("Official snapshot", official.time, "upstream archive", archiveTime);
+} catch (e) {
+  console.warn("Official snapshot unavailable, using archived quotes:", e.message);
+}
+const incoming = mergeSnapshots(normalizeShards(shards, manifest), latest);
+if (repeat && previous.last >= incoming.at(-1).time) {
+  console.log("No newer snapshots; retaining", previous.count, "window snapshots");
+  process.exit(0);
+}
 const monthOf = (s) => dayKey(s.time).slice(0, 7);
-const files = await readdir(dir);
 const months = [...new Set([
   ...files.filter((f) => /^\d{4}-\d\d.json$/.test(f)).map((f) => f.slice(0, 7)),
   ...incoming.map(monthOf),
 ])].sort();
-const previous = files.includes("index.json") ? await read("index.json") : null;
-if (previous && previous.last > incoming.at(-1).time) throw new Error("Upstream regressed");
+if (previous && previous.last > incoming.at(-1).time)
+  incoming.push(...unpack(previous.tail));
 const windowRows = [];
 const series = Object.fromEntries(seriesKeys.map((k) => [k, []]));
 const last = incoming.at(-1).time;
@@ -72,7 +92,7 @@ for (const month of months) {
 }
 if (!seriesKeys.every((k) => series[k].length)) throw new Error("Incomplete indices");
 const index = validateIndex({
-  format: 1, level: data.defaults.level, source: data.source,
+  archiveTime, format: 1, level: data.defaults.level, source: data.source,
   first: windowRows[0].time, last, count: windowRows.length, series,
   months: [...new Set(windowRows.map(monthOf))],
   tail: pack(windowRows.filter((s) => dayKey(s.time) === dayKey(last)), items),
