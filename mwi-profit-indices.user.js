@@ -12,6 +12,8 @@
 // @match        https://milkywayidlecn.com/*
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @grant        unsafeWindow
 // @connect      raw.githubusercontent.com
 // @noframes
@@ -562,8 +564,51 @@ SOFTWARE.
     return out;
   }
 
+  // src/archive.js
+  function unpack({ items, rows }) {
+    if (!items.length || !rows.length) throw new Error("\u884C\u60C5\u5F52\u6863\u4E3A\u7A7A");
+    return rows.map(([time, ...quotes]) => {
+      if (!Number.isSafeInteger(time) || quotes.length !== items.length)
+        throw new Error("\u884C\u60C5\u5F52\u6863\u683C\u5F0F\u9519\u8BEF");
+      const prices = {};
+      quotes.forEach((q, i) => {
+        if (!q) return;
+        if (!Array.isArray(q) || q.length !== 4 || !q.every((v) => v === null || Number.isFinite(v)))
+          throw new Error("\u5F52\u6863\u62A5\u4EF7\u9519\u8BEF");
+        const [ask, bid, average, volume] = q;
+        prices[items[i]] = { ask, bid, average, volume };
+      });
+      return { time, prices };
+    });
+  }
+  var seriesKeys = [...Object.keys(SKILLS), ...Object.keys(GROUPS)];
+  function validateIndex(index, data) {
+    if (index?.format !== 1 || index.source?.commit !== data.source.commit || index.level !== data.defaults.level || !Number.isSafeInteger(index.last) || !Number.isSafeInteger(index.first) || index.first > index.last || !index.months?.length || !index.months.every((m) => /^\d{4}-\d\d$/.test(m)) || !seriesKeys.every((k) => Array.isArray(index.series?.[k]) && index.series[k].every((b) => b.day === dayKey(b.last) && Number.isFinite(b.close) && b.members?.every((m) => m.name && Array.isArray(m.diet)))))
+      throw new Error("\u4ED3\u5E93\u6307\u6570\u7248\u672C\u6216\u6570\u636E\u4E0D\u5339\u914D");
+    const tail = unpack(index.tail);
+    if (tail.at(-1).time !== index.last || tail.some((s) => dayKey(s.time) !== dayKey(index.last)))
+      throw new Error("\u4ED3\u5E93\u6700\u65B0\u4EA4\u6613\u65E5\u4E0D\u5B8C\u6574");
+    return index;
+  }
+  function inWindow(time, last) {
+    return dayKey(time) >= dayKey(last - 399 * DAY);
+  }
+  async function defaultResult(index, data, current) {
+    const { first, last, series, source } = index;
+    const result = { first, last, series, source, options: DEFAULT_OPTIONS };
+    if (!current || current.time <= last) return result;
+    const same = dayKey(last) === dayKey(current.time);
+    const tail = same ? mergeSnapshots(unpack(index.tail), [current]) : [current];
+    const recent = await buildIndices(data, tail);
+    const updated = {};
+    for (const key of seriesKeys)
+      updated[key] = series[key].filter(
+        (bar) => bar.day < dayKey(current.time) && inWindow(bar.last, current.time)
+      ).concat(recent.series[key]);
+    return { ...result, series: updated, last: current.time };
+  }
+
   // src/transport.js
-  var CACHE_VERSION = 1;
   var HISTORY_CHECK_INTERVAL = 6 * 60 * 60 * 1e3;
   var CURRENT_CHECK_INTERVAL = 5 * 60 * 1e3;
   function isFresh(checkedAt, now, interval) {
@@ -600,38 +645,45 @@ SOFTWARE.
       throw e;
     });
   }
-  function storage() {
-    let opening;
-    async function db() {
-      if (!opening)
-        opening = new Promise((resolve, reject) => {
-          const r = indexedDB.open("mwi-profit-indices", CACHE_VERSION);
-          r.onupgradeneeded = () => r.result.createObjectStore("cache");
-          r.onsuccess = () => resolve(r.result);
-          r.onerror = () => reject(r.error);
-        });
-      return opening;
-    }
-    return {
-      async get(key) {
-        const d = await db();
-        return new Promise((resolve, reject) => {
-          const r = d.transaction("cache").objectStore("cache").get(key);
-          r.onsuccess = () => resolve(r.result);
-          r.onerror = () => reject(r.error);
-        });
-      },
-      async set(key, value) {
-        const d = await db();
-        return new Promise((resolve, reject) => {
-          const t = d.transaction("cache", "readwrite");
-          t.objectStore("cache").put(value, key);
-          t.oncomplete = resolve;
-          t.onerror = () => reject(t.error);
-          t.onabort = () => reject(t.error);
-        });
-      }
-    };
+  var legacyDB = "mwi-profit-indices";
+  async function legacySnapshots() {
+    return new Promise((resolve, reject) => {
+      const r = indexedDB.open(legacyDB);
+      r.onupgradeneeded = () => r.transaction.abort();
+      r.onerror = () => resolve([]);
+      r.onsuccess = () => {
+        const db = r.result;
+        try {
+          const q = db.transaction("cache").objectStore("cache").get("snapshots");
+          q.onsuccess = () => resolve(q.result || []);
+          q.onerror = () => reject(q.error);
+        } catch (e) {
+          reject(e);
+        } finally {
+          db.close();
+        }
+      };
+    });
+  }
+  function clearLegacy() {
+    return new Promise((resolve, reject) => {
+      const r = indexedDB.open(legacyDB);
+      r.onupgradeneeded = () => r.transaction.abort();
+      r.onerror = () => reject(r.error);
+      r.onsuccess = () => {
+        const db = r.result;
+        try {
+          const tx = db.transaction("cache", "readwrite");
+          tx.objectStore("cache").clear();
+          tx.oncomplete = () => resolve();
+          tx.onabort = () => reject(tx.error);
+        } catch (e) {
+          reject(e);
+        } finally {
+          db.close();
+        }
+      };
+    });
   }
   async function loadHistory(data, options, { cache, model, progress = () => {
   }, force = false, now = Date.now() } = {}) {
@@ -742,6 +794,107 @@ SOFTWARE.
       snapshots,
       warnings: [...new Set(warnings)],
       manifestTime: manifest.latestSnapshot.timestamp
+    };
+  }
+  var ARCHIVE_URL = "https://raw.githubusercontent.com/dakokili/MWIindex/market-data/";
+  var INDEX_INTERVAL = 3 * 3600 * 1e3;
+  function marketReader(data) {
+    const memory = /* @__PURE__ */ new Map();
+    function read(key) {
+      if (!memory.has(key)) {
+        try {
+          memory.set(key, JSON.parse(GM_getValue(key, "null")));
+        } catch {
+          return null;
+        }
+      }
+      return memory.get(key);
+    }
+    function save(key, value, warnings) {
+      memory.set(key, value);
+      try {
+        GM_setValue(key, JSON.stringify(value));
+      } catch {
+        warnings.push("\u811A\u672C\u7F13\u5B58\u4E0D\u53EF\u5199\uFF0C\u5F53\u524D\u9875\u9762\u4ECD\u53EF\u4F7F\u7528");
+      }
+    }
+    const fallback = /* @__PURE__ */ new Map();
+    const monthly = /* @__PURE__ */ new Map();
+    return async function load(options, force, progress, now = Date.now()) {
+      const warnings = [];
+      let index, current;
+      const cached = read("dailyIndex");
+      try {
+        index = validateIndex(cached?.value, data);
+      } catch {
+      }
+      if (force || !index || !isFresh(cached.checkedAt, now, INDEX_INTERVAL)) {
+        progress("\u8BFB\u53D6\u4ED3\u5E93\u65E5\u7EBF\u2026");
+        try {
+          const fresh = validateIndex(await request(ARCHIVE_URL + "index.json"), data);
+          if (index && fresh.last < index.last) throw new Error("\u5F52\u6863\u65E5\u671F\u56DE\u9000");
+          index = fresh;
+          save("dailyIndex", { value: index, checkedAt: now }, warnings);
+        } catch (e) {
+          warnings.push("\u4ED3\u5E93\u65E5\u7EBF\u8BFB\u53D6\u5931\u8D25\uFF0C\u4F7F\u7528\u5907\u7528\u6570\u636E\uFF1A" + e.message);
+        }
+      }
+      const useFallback = async () => {
+        progress("\u8BFB\u53D6\u5907\u7528\u884C\u60C5\u2026");
+        if (!fallback.has("snapshots"))
+          fallback.set("snapshots", await legacySnapshots().catch(() => []));
+        const history = await loadHistory(data, options, { cache: fallback, force, progress, now });
+        return { ...history, warnings: [...warnings, ...history.warnings] };
+      };
+      if (!index) return useFallback();
+      const quote = read("latestQuote");
+      const items = index.tail.items;
+      try {
+        current = normalizeCurrent(quote?.value, items);
+      } catch {
+      }
+      if (force || !current || !isFresh(quote.checkedAt, now, CURRENT_CHECK_INTERVAL)) {
+        progress("\u68C0\u67E5\u6700\u65B0\u62A5\u4EF7\u2026");
+        try {
+          const value = await request(CURRENT_URL);
+          const next = normalizeCurrent(value, items);
+          if (!Object.keys(next.prices).length) throw new Error("\u6700\u65B0\u62A5\u4EF7\u4E3A\u7A7A");
+          if (!current || next.time >= current.time) {
+            current = next;
+            save("latestQuote", { value, checkedAt: now }, warnings);
+          }
+        } catch (e) {
+          warnings.push("\u6700\u65B0\u5FEB\u7167\u8BFB\u53D6\u5931\u8D25\uFF1A" + e.message);
+        }
+      }
+      const last = Math.max(index.last, current?.time || 0);
+      if (now / 1e3 - last > 43200) warnings.push("\u6700\u65B0\u884C\u60C5\u8D85\u8FC7 12 \u5C0F\u65F6\u672A\u66F4\u65B0\uFF0C\u8BF7\u6CE8\u610F\u6570\u636E\u65E5\u671F");
+      if (last - index.last > 21600) warnings.push("\u4ED3\u5E93\u5F52\u6863\u843D\u540E\u6700\u65B0\u62A5\u4EF7\u8D85\u8FC7 6 \u5C0F\u65F6\uFF0C\u4E2D\u95F4\u53EF\u80FD\u7F3A\u5C11\u884C\u60C5");
+      const meta = { manifestTime: index.last, warnings };
+      if (!options.profile) {
+        progress("\u8F7D\u5165\u9ED8\u8BA4\u6307\u6570\uFF0C\u6838\u5BF9\u6700\u65B0\u4EA4\u6613\u65E5\u2026");
+        return {
+          ...meta,
+          count: index.count + Number(last > index.last),
+          result: await defaultResult(index, data, current)
+        };
+      }
+      progress("\u8BFB\u53D6\u73A9\u5BB6\u6A21\u5F0F\u6240\u9700\u7684\u6708\u5EA6\u884C\u60C5\u2026");
+      try {
+        const lists = await mapLimit(index.months, 3, async (month) => {
+          const entry = monthly.get(month);
+          if (!force && entry?.last === index.last) return entry.rows;
+          const rows = unpack(await request(ARCHIVE_URL + month + ".json"));
+          if (rows.some((s) => !dayKey(s.time).startsWith(month))) throw new Error("\u6708\u4EFD\u4E0D\u5339\u914D");
+          monthly.set(month, { last: index.last, rows });
+          return rows;
+        });
+        const snapshots = mergeSnapshots(...lists, unpack(index.tail), last > index.last ? [current] : []).filter((s) => s.time <= last && inWindow(s.time, last));
+        return { ...meta, snapshots };
+      } catch (e) {
+        warnings.push("\u6708\u5EA6\u884C\u60C5\u4E0D\u53EF\u7528\uFF1A" + e.message);
+        return useFallback();
+      }
     };
   }
 
@@ -1142,7 +1295,7 @@ SOFTWARE.
     document.body.append(host);
     const shadow = host.attachShadow({ mode: "open" });
     shadow.append(node("style", {}, style_default));
-    const cache = storage();
+    const readMarket = marketReader(milkonomy_default);
     let result = null, source = null, busy = false, period = "day", view = "overview", range = 60, detailsOpen = false, options = { ...DEFAULT_OPTIONS };
     const panel = node("section", {
       class: "panel",
@@ -1200,7 +1353,7 @@ SOFTWARE.
       render();
     });
     const refresh = button("\u5237\u65B0\u884C\u60C5", () => refreshData(true));
-    refresh.title = "\u7ACB\u5373\u68C0\u67E5\u5386\u53F2\u76EE\u5F55\u548C\u6700\u65B0\u62A5\u4EF7\uFF0C\u4EC5\u4E0B\u8F7D\u7F3A\u5931\u6216\u5DF2\u53D8\u5316\u7684\u5386\u53F2\u5206\u7247";
+    refresh.title = "\u7ACB\u5373\u68C0\u67E5\u4ED3\u5E93\u5F52\u6863\u548C\u6700\u65B0\u62A5\u4EF7";
     const updateEquipment = button(
       "\u66F4\u65B0\u88C5\u5907\u6570\u636E",
       () => refreshData(false, true, true)
@@ -1283,18 +1436,52 @@ SOFTWARE.
         `\u89C4\u5219\u5FEB\u7167\uFF1A${milkonomy_default.source.gameVersion} / Milkonomy ${milkonomy_default.source.commit.slice(0, 8)}\u3002\u65E7\u884C\u60C5\u7EDF\u4E00\u6309\u6B64\u89C4\u5219\u56DE\u7B97\uFF1B\u5E76\u975E\u5F53\u65F6\u89D2\u8272\u5B9E\u9645\u6536\u76CA\u3002\u91D1\u5E01\u5F00\u7BB1\u4F30\u503C\u7A0E\u53E3\u5F84\u6CBF\u7528 Milkonomy\u3002`
       )
     );
+    const legacyStatus = node("p", { class: "muted", role: "status" });
+    const cleanup = button("\u6E05\u7406\u65E7\u7248\u884C\u60C5\u7F13\u5B58", async () => {
+      if (!source?.result) {
+        legacyStatus.textContent = "\u8BF7\u5148\u5728\u9ED8\u8BA4\u6A21\u5F0F\u6210\u529F\u8F7D\u5165\u4ED3\u5E93\u65E5\u7EBF\u3002";
+        return;
+      }
+      try {
+        const old = await legacySnapshots();
+        if (!old.length) {
+          legacyStatus.textContent = "\u672A\u53D1\u73B0\u65E7\u7248\u884C\u60C5\u5FEB\u7167\u3002";
+          return;
+        }
+        if (!window.confirm(`\u65E7\u7F13\u5B58\u5171 ${old.length} \u4E2A\u65F6\u70B9\u3002\u4ED3\u5E93\u53EF\u80FD\u7F3A\u5C11\u672C\u5730\u72EC\u6709\u6837\u672C\u3002\u6E05\u7406\u4F1A\u6C38\u4E45\u5220\u9664\u672C\u811A\u672C\u65E7\u7248\u7F13\u5B58\uFF0C\u5EFA\u8BAE\u5148\u5BFC\u51FA\u5907\u4EFD\u3002\u7EE7\u7EED\u6E05\u7406\uFF1F`)) return;
+        await clearLegacy();
+        legacyStatus.textContent = "\u65E7\u7248\u884C\u60C5\u7F13\u5B58\u5DF2\u6E05\u7406\u3002";
+      } catch (e) {
+        legacyStatus.textContent = "\u6E05\u7406\u5931\u8D25\uFF1A" + e.message;
+      }
+    });
+    const backup = button("\u5BFC\u51FA\u65E7\u7248\u884C\u60C5\u5907\u4EFD", async () => {
+      try {
+        const old = await legacySnapshots();
+        if (!old.length) {
+          legacyStatus.textContent = "\u672A\u53D1\u73B0\u65E7\u7248\u884C\u60C5\u5FEB\u7167\u3002";
+          return;
+        }
+        const url = URL.createObjectURL(new Blob([JSON.stringify(old)], { type: "application/json" }));
+        node("a", { href: url, download: "mwi-history-backup.json" }).click();
+        setTimeout(() => URL.revokeObjectURL(url), 1e3);
+      } catch (e) {
+        legacyStatus.textContent = "\u5BFC\u51FA\u5931\u8D25\uFF1A" + e.message;
+      }
+    });
+    settings.append(backup, cleanup, legacyStatus);
     panel.append(settings);
     const status = node(
       "p",
       { class: "status", role: "status", "aria-live": "polite" },
-      "\u9996\u6B21\u5C55\u5F00\u4E0B\u8F7D\u5386\u53F2\u884C\u60C5\uFF1B\u4E4B\u540E\u590D\u7528\u672C\u5730\u7F13\u5B58\uFF0C\u5386\u53F2\u6BCF 6 \u5C0F\u65F6\u68C0\u67E5\u3001\u6700\u65B0\u62A5\u4EF7\u6BCF 5 \u5206\u949F\u68C0\u67E5\u3002\u53EF\u70B9\u51FB\u201C\u5237\u65B0\u884C\u60C5\u201D\u7ACB\u5373\u68C0\u67E5\u3002"
+      "\u9ED8\u8BA4\u6A21\u5F0F\u8BFB\u53D6\u4ED3\u5E93\u65E5\u7EBF\uFF0C\u73A9\u5BB6\u6A21\u5F0F\u6309\u6708\u8BFB\u53D6\u884C\u60C5\u3002\u53EF\u70B9\u51FB\u201C\u5237\u65B0\u884C\u60C5\u201D\u7ACB\u5373\u68C0\u67E5\u3002"
     );
     const warnings = node("div"), info = node("p", { class: "source-info muted" }), cards = node("div", { class: "cards" });
     panel.append(status, warnings, info, cards);
     const footer = node("footer");
     footer.append(
       document.createTextNode(
-        "\u62A5\u4EF7\u7EA2\u6DA8\u7EFF\u8DCC\uFF08\u6309\u524D\u6536\u6BD4\u8F83\uFF09\xB7 \u5355\u51FBK\u7EBF\u6216\u9009\u62E9\u533A\u95F4\u67E5\u770B\u6DA8\u8DCC\u4E0E\u671F\u672B\u6210\u5206 \xB7 \u5317\u4EAC\u65F6\u95F4\u5206\u65E5\uFF0C\u5468\u4E00\u5F00\u5468\u3002\u6210\u4EA4\u91CF\u4EC5\u542B\u5DF2\u6293\u53D6\u5C0F\u65F6\uFF0C\u4E0D\u5916\u63A8\u5B8C\u6574\u65E5\u91CF\u3002\u65E5\u5747\u4E3A\u89C2\u6D4B\u6837\u672C\u5747\u503C\u3002\u6700\u8FD1 60 \u5929\u8BFB\u53D6\u65E5\u5185\u5386\u53F2\uFF0C\u66F4\u65E9\u7684\u6BCF\u65E5\u4E2D\u4F4D\u6570\u4E0D\u7528\u4E8EK\u7EBF\uFF1B\u672C\u5730\u53EF\u9010\u6B65\u79EF\u7D2F 400 \u5929\u3002 "
+        "\u62A5\u4EF7\u7EA2\u6DA8\u7EFF\u8DCC\uFF08\u6309\u524D\u6536\u6BD4\u8F83\uFF09\xB7 \u5355\u51FBK\u7EBF\u6216\u9009\u62E9\u533A\u95F4\u67E5\u770B\u6DA8\u8DCC\u4E0E\u671F\u672B\u6210\u5206 \xB7 \u5317\u4EAC\u65F6\u95F4\u5206\u65E5\uFF0C\u5468\u4E00\u5F00\u5468\u3002\u6210\u4EA4\u91CF\u4EC5\u542B\u5DF2\u6293\u53D6\u5C0F\u65F6\uFF0C\u4E0D\u5916\u63A8\u5B8C\u6574\u65E5\u91CF\u3002\u65E5\u5747\u4E3A\u89C2\u6D4B\u6837\u672C\u5747\u503C\u3002\u4ED3\u5E93\u6309\u6708\u7D2F\u79EF\u539F\u59CB\u884C\u60C5\uFF0C\u9762\u677F\u6700\u591A\u663E\u793A 400 \u5929\u3002 "
       )
     );
     footer.append(
@@ -1387,7 +1574,7 @@ SOFTWARE.
         return;
       }
       const latest = Math.max(...allDates), cutoff = dayKey(latest - (range - 1) * DAY);
-      info.textContent = `\u884C\u60C5\u65E5\u671F ${dayKey(result.first)} \u2014 ${dayKey(result.last)} \xB7 \u6709\u6548\u6307\u6570\u622A\u81F3 ${dayKey(latest)} \xB7 ${source?.snapshots.length || 0} \u4E2A\u884C\u60C5\u65F6\u70B9 \xB7 \u5386\u53F2\u7F3A\u53E3\u4E0D\u8865\u4EF7`;
+      info.textContent = `\u884C\u60C5\u65E5\u671F ${dayKey(result.first)} \u2014 ${dayKey(result.last)} \xB7 \u6709\u6548\u6307\u6570\u622A\u81F3 ${dayKey(latest)} \xB7 ${source?.count ?? source?.snapshots?.length ?? 0} \u4E2A\u884C\u60C5\u65F6\u70B9 \xB7 \u5386\u53F2\u7F3A\u53E3\u4E0D\u8865\u4EF7`;
       for (const key of view === "overview" ? Object.keys(GROUPS) : [view]) {
         let select = function(b, selection = {
           first: bars.length - 1,
@@ -1460,21 +1647,13 @@ SOFTWARE.
           ...DEFAULT_OPTIONS,
           ...playerMode ? { profile: updatePlayer ? readPlayer(milkonomy_default) : options.profile } : {}
         };
-        const model = compileModel(milkonomy_default, nextOptions);
-        const nextSource = await loadHistory(milkonomy_default, nextOptions, {
-          cache,
-          model,
-          force,
-          progress: (t) => status.textContent = t
-        });
-        status.textContent = playerMode ? "\u6B63\u5728\u6309\u5F53\u524D\u89D2\u8272\u914D\u7F6E\u91CD\u7B97\u6BCF\u65E5\u6210\u5206\u2026" : "\u6B63\u5728\u8BA1\u7B97\u6700\u4F73\u996E\u98DF\u548C\u6BCF\u65E5\u6210\u5206\u2026";
-        const nextResult = await buildIndices(
+        const nextSource = await readMarket(nextOptions, force, (t) => status.textContent = t);
+        const nextResult = nextSource.result ?? await buildIndices(
           milkonomy_default,
           nextSource.snapshots,
           nextOptions,
           (n, total) => status.textContent = `\u8BA1\u7B97\u6307\u6570 ${n}/${total} \u5929`,
-          () => new Promise((r) => setTimeout(r, 0)),
-          model
+          () => new Promise((r) => setTimeout(r, 0))
         );
         options = nextOptions;
         source = nextSource;
