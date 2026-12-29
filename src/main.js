@@ -1,6 +1,6 @@
 import data from "../data/milkonomy.json";
 import css from "./style.css";
-import { SKILLS, GROUPS, DEFAULT_OPTIONS } from "./model.js";
+import { SKILLS, GROUPS, DEFAULT_OPTIONS, compileModel } from "./model.js";
 import { buildIndices, aggregate, dayKey, DAY } from "./indices.js";
 import { storage, loadHistory } from "./transport.js";
 import { renderChart, money } from "./chart.js";
@@ -55,7 +55,7 @@ export function mount() {
   const subtitle = node(
     "p",
     { class: "muted" },
-    "默认配装 · 最佳饮食 · 税后期望收益 / M每日（百万金币）",
+    "默认配装 105 级 · 最佳饮食 · 税后期望收益 / M每日（百万金币）",
   );
   title.append(
     node("p", { class: "eyebrow" }, "MILKY WAY IDLE · MARKET INDICES"),
@@ -154,19 +154,19 @@ export function mount() {
     );
   panel.append(tabs);
   const settings = node("details", { class: "settings" });
-  settings.append(node("summary", {}, "选品规则与计算口径"));
+  settings.append(node("summary", {}, "行动筛选与计算口径"));
   settings.append(
     node(
       "p",
       { class: "muted" },
-      "固定最低行动等级 20、每日已观测成交量至少 10,000，不设价差或覆盖率门槛。每个行业最多 3 种，按日均利润选品；仅冲泡按利润排名 50% + 成交量排名 50% 选品。综合指数从所属行业入选品种中按日均利润取前 5 种，品种等权，不足时按实际数量。每天独立选品，再用同一篮子计算当天开高低收。",
+      "按行动计算日均净利润，最低等级 20。普通产物的日成交量按物品去重合计，至少 10,000 件。区域采集按各项掉率折算，普通和稀有掉落分别计价。各技能取前 3 项，仅冲泡将利润和成交量排名各计 50%。综合指数从入选行动中按利润取前 5 项，等权计算。每天使用固定成分计算开高低收。",
     ),
   );
   settings.append(
     node(
       "p",
       { class: "muted" },
-      "产物、精华、开箱收益按买一；原料和饮食按卖一（有金币商店价时取更低值）。卖出税率固定 4%。默认模式：100 级、80 级工具 +10、房屋 4 级、特殊装备 +10，逐样本选最佳饮食。玩家模式：使用当前角色等级、装备/房屋等增益及所选饮食，只纳入该技能基础等级可生产的品种，假定饮食持续补充。换装后点击“更新装备数据”。两种模式均含随机收入期望。",
+      "产物、精华、开箱收益按买一；原料和饮食按卖一（有金币商店价时取更低值）。卖出税率固定 4%。默认模式：105 级、80 级工具 +10、房屋 4 级、特殊装备 +10，逐样本选最佳饮食。玩家模式：使用当前角色等级、装备/房屋等增益及所选饮食，只纳入该技能基础等级可执行的行动，假定饮食持续补充。换装后点击“更新装备数据”。两种模式均含随机收入期望。",
     ),
   );
   settings.append(
@@ -240,9 +240,9 @@ export function mount() {
       table = node("table");
     const tr = node("tr");
     for (const t of [
-      "成分商品",
+      "成分行动",
       "日均利润",
-      "已观测量",
+      "普通产物成交量",
       "额外收入/日",
       options.profile ? "当前角色饮食" : "期末最佳饮食",
     ])
@@ -254,7 +254,7 @@ export function mount() {
     for (const m of members) {
       const row = node("tr");
       for (const [j, t] of [
-        data.items[m.main]?.zh || m.main,
+        `${SKILLS[m.skill]} · ${m.name}`,
         money(m.profit),
         m.volume === null
           ? "无成交量"
@@ -281,7 +281,7 @@ export function mount() {
         node(
           "p",
           { class: "empty" },
-          "行情已加载，但没有符合筛选规则且原料、产物及额外掉落报价完整的品种。请检查角色等级和数据源。",
+          "行情已加载，但没有符合筛选规则且原料、产物及额外掉落报价完整的行动。请检查角色等级和数据源。",
         ),
       );
       return;
@@ -355,7 +355,7 @@ export function mount() {
         }
         const endDay = dayKey(b.last);
         const members = b.members;
-        summary.textContent = `${endDay} 成分与${options.profile ? "角色饮食" : "最佳饮食"}（${members.length} 种）`;
+        summary.textContent = `${endDay} 成分与${options.profile ? "角色饮食" : "最佳饮食"}（${members.length} 项）`;
         detailsTable(table, members);
       }
       card.append(stats, chart, detail);
@@ -390,8 +390,10 @@ export function mount() {
           ? { profile: updatePlayer ? readPlayer(data) : options.profile }
           : {}),
       };
+      const model = compileModel(data, nextOptions);
       const nextSource = await loadHistory(data, nextOptions, {
         cache,
+        model,
         force,
         progress: (t) => (status.textContent = t),
       });
@@ -404,6 +406,7 @@ export function mount() {
         nextOptions,
         (n, total) => (status.textContent = `计算指数 ${n}/${total} 天`),
         () => new Promise((r) => setTimeout(r, 0)),
+        model,
       );
       options = nextOptions;
       source = nextSource;
@@ -411,7 +414,7 @@ export function mount() {
       modeBtn.textContent = `切换模式：${options.profile ? "当前玩家" : "默认配装"}`;
       subtitle.textContent = options.profile
         ? `${options.profile.name} · 当前配装与饮食 · M每日（百万金币）· 配置读取 ${new Date(options.profile.capturedAt).toLocaleTimeString()}，历史按此配置回算`
-        : "默认配装 · 最佳饮食 · 税后期望收益 / M每日（百万金币）";
+        : "默认配装 105 级 · 最佳饮食 · 税后期望收益 / M每日（百万金币）";
       status.textContent = source.warnings.length
         ? "行情已载入；部分请求使用缓存或存在数据提示。"
         : "行情与指数已更新。";

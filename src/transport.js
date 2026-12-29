@@ -92,7 +92,7 @@ export function storage() {
 export async function loadHistory(
   data,
   options,
-  { cache, progress = () => {}, force = false, now = Date.now() } = {},
+  { cache, model, progress = () => {}, force = false, now = Date.now() } = {},
 ) {
   const warnings = [];
   const safeGet = async (key) => {
@@ -111,6 +111,7 @@ export async function loadHistory(
   };
   const storedSnapshots = await safeGet("snapshots");
   const previous = Array.isArray(storedSnapshots) ? storedSnapshots : [];
+  const needed = requiredItems(data, options, model);
   let manifest, cachedManifest;
   try {
     cachedManifest = validateManifest(await safeGet("manifest"));
@@ -120,6 +121,7 @@ export async function loadHistory(
   if (
     !force &&
     cachedManifest &&
+    needed.every((id) => cachedManifest.items[id]?.variants?.["0"]) &&
     isFresh(cachedManifest.checkedAt, now, HISTORY_CHECK_INTERVAL)
   ) {
     manifest = cachedManifest;
@@ -140,7 +142,6 @@ export async function loadHistory(
       }
     }
   }
-  const needed = requiredItems(data, options);
   let done = 0;
   const shards = await mapLimit(needed, 4, async (id) => {
     const entry = manifest.items[id]?.variants?.["0"];
@@ -210,8 +211,7 @@ export async function loadHistory(
   } catch (e) {
     warnings.push(`最新快照读取失败：${e.message}`);
   }
-  if (current) snapshots = mergeSnapshots(snapshots, [current]);
-  snapshots = mergeSnapshots(previous, snapshots).filter(
+  snapshots = mergeSnapshots(previous, snapshots, current ? [current] : []).filter(
     (s) =>
       s.time >=
       Math.max(manifest.latestSnapshot.timestamp, now / 1000) - 400 * DAY,

@@ -76,7 +76,9 @@ function ranks(rows, value) {
 export function selectMembers(models, snapshots, options = DEFAULT_OPTIONS) {
   const rows = [];
   for (const model of models) {
-    const quotes = snapshots.map((s) => s.prices[model.main]);
+    const quotes = snapshots.flatMap((s) =>
+      model.products.map((id) => s.prices[id]),
+    );
     const volumes = quotes
       .map((q) => q?.volume)
       .filter((v) => Number.isFinite(v) && v >= 0);
@@ -87,7 +89,8 @@ export function selectMembers(models, snapshots, options = DEFAULT_OPTIONS) {
     if (!valid.length) continue;
     rows.push({
       id: model.action.id,
-      main: model.main,
+      name: model.action.name,
+      products: model.products,
       skill: model.action.skill,
       profit: mean(valid.map((r) => r.profit)),
       volume,
@@ -132,9 +135,9 @@ export async function buildIndices(
   options = DEFAULT_OPTIONS,
   onProgress = () => {},
   yieldTask = () => Promise.resolve(),
+  model = compileModel(data, options),
 ) {
-  const model = compileModel(data, options),
-    series = Object.fromEntries(
+  const series = Object.fromEntries(
       [...Object.keys(SKILLS), ...Object.keys(GROUPS)].map((k) => [k, []]),
     );
   const byDay = new Map();
@@ -145,15 +148,15 @@ export async function buildIndices(
     if (!byDay.has(day)) byDay.set(day, []);
     byDay.get(day).push(s);
   }
+  const bySkill = Object.entries(SKILLS).map(([skill]) => [
+    skill,
+    model.filter((m) => m.action.skill === skill),
+  ]);
   let done = 0;
   for (const [day, ss] of byDay) {
     const baskets = {};
-    for (const skill of Object.keys(SKILLS)) {
-      const members = selectMembers(
-        model.filter((m) => m.action.skill === skill),
-        ss,
-        options,
-      );
+    for (const [skill, models] of bySkill) {
+      const members = selectMembers(models, ss, options);
       baskets[skill] = members;
       const c = basketCandle(day, ss, members);
       if (c) series[skill].push(c);

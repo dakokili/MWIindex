@@ -36,7 +36,7 @@ test("true chronological OHLC, weekly extrema and equal-day mean, negative value
 });
 test("fixed volume gate ignores spread, coverage and legacy overrides; missing prices remain missing", () => {
   const model = {
-    main: "x",
+    products: ["x"],
     action: { id: "a", skill: "milking" },
     variants: [{ inputs: [], outputs: [{ id: "x", rate: 1 }], teaIds: [] }],
   };
@@ -108,7 +108,7 @@ test("only brewing weights volume after the 10,000 gate; all industries select a
   const volumes = [10000, 10000, 10000, 1000000, 1000000];
   for (const skill of Object.keys(SKILLS)) {
     const models = profits.map((_, i) => ({
-      main: `x${i}`,
+      products: [`x${i}`],
       action: { id: `${skill}/${i}`, skill },
       variants: [
         { inputs: [], outputs: [{ id: `x${i}`, rate: 1 }], teaIds: [] },
@@ -122,7 +122,7 @@ test("only brewing weights volume after the 10,000 gate; all industries select a
     };
     const chosen = selectMembers(models, [snapshot]);
     assert.deepEqual(
-      chosen.map((m) => m.main),
+      chosen.map((m) => m.products[0]),
       skill === "brewing" ? ["x0", "x3", "x1"] : ["x0", "x1", "x2"],
       skill,
     );
@@ -242,4 +242,24 @@ test("only missing quotes of selected composite members remove a time point; no 
     b.series.manufacturing[0].members.map((m) => m.id),
     f.actions.slice(0, 5).map((a) => a.id),
   );
+});
+
+test("shared materials do not merge actions or double-count rare volume", async () => {
+  const prices = Object.fromEntries(Object.keys(data.items).map((id) =>
+    [id, { ask: 100, bid: 90, volume: 0 }]));
+  prices["/items/holy_milk"].volume = 10000;
+  prices["/items/eternal_milk"].volume = 7300;
+  prices["/items/star_fragment"].volume = 99999;
+  const run = async () => (await buildIndices(data, [{ time: 1, prices }])).series.milking;
+  const members = (await run())[0].members;
+  assert.equal(members.length, 2);
+  const special = members.find((m) => m.id === "/actions/milking/eternal_holy_cow");
+  assert.equal(special.name, "永恒神圣奶牛");
+  assert.equal(special.volume, 17300);
+  prices["/items/holy_milk"].volume = 2699;
+  assert.equal((await run()).length, 0);
+  prices["/items/holy_milk"].volume++;
+  assert.equal((await run())[0].members.length, 1);
+  delete prices["/items/eternal_milk"];
+  assert.equal((await run()).length, 0);
 });

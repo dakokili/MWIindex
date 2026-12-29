@@ -143,7 +143,7 @@ try {
     assert.ok(count > 0 && count <= 5);
     assert.match(
       await detail.locator("summary").innerText(),
-      new RegExp(`（${count} 种）`),
+      new RegExp(`（${count} 项）`),
     );
   }
   await page.getByRole("button", { name: "挤奶", exact: true }).click();
@@ -154,6 +154,7 @@ try {
   await checkDetails(false, 3);
   await page.locator(".card summary").first().click();
   await checkDetails(true, 3);
+  assert.match(await page.locator("tbody td").first().innerText(), /^挤奶 · /);
   const defaultValues = await page.locator(".value").allTextContents();
   assert.ok(defaultValues.every((t) => t.includes("M")));
   const mode = page.getByRole("button", { name: /切换模式/ });

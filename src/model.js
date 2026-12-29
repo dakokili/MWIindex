@@ -40,9 +40,8 @@ export function candidates(data, options = DEFAULT_OPTIONS) {
     )
       return false;
     const outputs = gathering.has(a.skill) ? a.drops : a.outputs;
-    // Mixed foraging zones have no single commodity; do not count their outputs twice.
     return (
-      outputs.length === 1 &&
+      outputs.length > 0 &&
       outputs.every((o) => {
         const i = data.items[o.itemHrid];
         return (
@@ -119,11 +118,20 @@ export function diets(data, skill) {
   return result;
 }
 
+function processingRecipes(data) {
+  const recipes = new Map();
+  for (const a of data.actions)
+    if (/(fabric|lumber|cheese)$/.test(a.id) && a.inputs.length === 1 && a.outputs[0]?.count === 1)
+      recipes.set(a.inputs[0].itemHrid, a);
+  return recipes;
+}
+
 export function compileVariant(
   data,
   action,
   teaIds,
   options = DEFAULT_OPTIONS,
+  processing = processingRecipes(data),
 ) {
   const b = baseBuffs(data, action.skill, options.profile);
   const buffKeys = {
@@ -183,26 +191,17 @@ export function compileVariant(
       });
     } else outputs.push({ id, rate: count * actionsPH * taxFactor, rare });
   };
-  const main = (action.drops[0] || action.outputs[0]).itemHrid;
   if (gathering.has(action.skill)) {
-    const processing = data.actions.find(
-      (a) =>
-        /(fabric|lumber|cheese)$/.test(a.id) && a.inputs[0]?.itemHrid === main,
-    );
-    const p = processing ? b.Processing : 0;
-    for (const d of action.drops)
-      addOutput(
-        d.itemHrid,
-        ((d.minCount + d.maxCount) / 2 + b.Gathering) *
-          (1 - (d.itemHrid === main ? p : 0)),
-      );
-    if (p) {
-      const d = action.drops[0];
-      addOutput(
-        processing.outputs[0].itemHrid,
-        (((d.minCount + d.maxCount) / 2 + b.Gathering) * p) /
-          processing.inputs[0].count,
-      );
+    // Ordinary drops roll separately. Rare copies of the same item are
+    // handled below, without gathering or processing modifiers.
+    for (const d of action.drops) {
+      const count =
+        ((d.minCount + d.maxCount) / 2) * (d.dropRate ?? 1) * (1 + b.Gathering);
+      const recipe = b.Processing && processing.get(d.itemHrid);
+      const converted = recipe ? count * b.Processing : 0;
+      addOutput(d.itemHrid, count - converted);
+      if (converted)
+        addOutput(recipe.outputs[0].itemHrid, converted / recipe.inputs[0].count);
     }
   } else {
     for (const i of action.inputs)
@@ -234,7 +233,13 @@ export function compileVariant(
   };
 }
 
-export function evaluate(variant, snapshot) {
+function outputPrice(x, snapshot) {
+  if (x.id === COIN) return 1;
+  const bid = snapshot.prices[x.id]?.bid;
+  return bid > 0 ? bid : x.fallback;
+}
+
+export function evaluate(variant, snapshot, extra = 0) {
   let cost = 0,
     income = 0,
     rareIncome = 0;
@@ -250,12 +255,13 @@ export function evaluate(variant, snapshot) {
     cost += p * x.rate;
   }
   for (const x of variant.outputs) {
-    const quote = snapshot.prices[x.id]?.bid;
-    const p = x.id === COIN ? 1 : quote > 0 ? quote : x.fallback;
+    const p = outputPrice(x, snapshot);
     if (!(p > 0) || !Number.isFinite(p)) return null;
     income += p * x.rate;
     if (x.rare) rareIncome += p * x.rate;
   }
+  income += extra;
+  rareIncome += extra;
   return {
     profit: (income - cost) * 24,
     cost: cost * 24,
@@ -266,25 +272,48 @@ export function evaluate(variant, snapshot) {
 }
 
 export function compileModel(data, options = DEFAULT_OPTIONS) {
+  const processing = processingRecipes(data);
   const dietMap = Object.fromEntries(
     Object.keys(SKILLS).map((s) => [
       s,
       options.profile ? [options.profile.skills[s].diet] : diets(data, s),
     ]),
   );
-  return candidates(data, options).map((action) => ({
-    action,
-    main: (action.drops[0] || action.outputs[0]).itemHrid,
-    variants: dietMap[action.skill].map((t) =>
-      compileVariant(data, action, t, options),
-    ),
-  }));
+  return candidates(data, options).map((action) => {
+    const products = action.drops.length ? action.drops : action.outputs;
+    const variants = dietMap[action.skill].map((t) =>
+      compileVariant(data, action, t, options, processing),
+    );
+    // Diets change actions/hour, but not the per-action essence or rare rates.
+    // Price the shared loot once per snapshot, including nested crates.
+    const loot = variants[0].outputs.filter((x) => x.rare);
+    const plans = variants.map((v) => ({
+      ...v,
+      outputs: v.outputs.filter((x) => !x.rare),
+    }));
+    return {
+      action,
+      products: [...new Set(products.map((o) => o.itemHrid))],
+      variants,
+      plans,
+      loot,
+    };
+  });
 }
 
 export function bestProfit(model, snapshot) {
   let best = null;
-  for (const v of model.variants) {
-    const result = evaluate(v, snapshot);
+  let extra = 0;
+  if (model.loot) {
+    for (const x of model.loot) {
+      const p = outputPrice(x, snapshot);
+      if (!(p > 0) || !Number.isFinite(p)) return null;
+      extra += p * x.rate;
+    }
+    extra /= model.variants[0].actionsPH;
+  }
+  for (const v of model.plans ?? model.variants) {
+    const result = evaluate(v, snapshot, extra ? extra * v.actionsPH : 0);
     if (result && (!best || result.profit > best.profit)) best = result;
   }
   return best;
