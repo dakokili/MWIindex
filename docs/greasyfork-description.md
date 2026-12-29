@@ -32,6 +32,6 @@
 
 成交量仅统计实际抓取到的时段；历史有缺口，不插值补价。更早的每日中位数不能还原 K 线，首次使用不会获得完整 400 天历史。历史按当前所选配置统一回算，显示的是估算收益，不是账户实际收入。
 
-自 v1.4.1 起，项目自有代码与文档采用 [MIT-NC 非商业许可](https://github.com/dakokili/MWIindex/blob/main/LICENSE)。商业使用须事先取得书面许可。第三方材料保留原许可。
+自 v1.4.2 起，项目自有代码与文档采用 [MIT + NO CLAUDE（MITNC-1.0）](https://github.com/dakokili/MWIindex/blob/main/LICENSE)。允许商用和销售，Anthropic 及第 2 条列明的相关主体不获授权。第三方材料保留原许可。
 
 源码、完整口径及问题反馈：[MWIindex](https://github.com/dakokili/MWIindex) · [反馈问题](https://github.com/dakokili/MWIindex/issues)。
