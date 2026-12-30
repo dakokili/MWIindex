@@ -29,13 +29,19 @@ const COIN = "/items/coin";
 const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length;
 export { mean };
 
-// Action requirements are fixed. Drink concentration affects production buffs.
-function requiredLevel(data, action, diet = []) {
-  let level = action.level;
+// A negative margin excludes the action. Only surplus levels boost efficiency.
+function levelMargin(data, action, level, buffs, diet = []) {
+  let bonus = buffs?.Level ?? 0;
+  let required = action.level;
   for (const id of diet)
-    for (const buff of data.items[id].consumable.buffs)
-      if (buff.typeHrid === "/buff_types/action_level") level += buff.flatBoost;
-  return level;
+    for (const buff of data.items[id].consumable.buffs) {
+      if (buff.typeHrid === `/buff_types/${action.skill}_level`)
+        bonus += buff.flatBoost * (1 + (buffs?.concentration ?? 0));
+      // Artisan tea raises the requirement by a fixed amount.
+      else if (buff.typeHrid === "/buff_types/action_level")
+        required += buff.flatBoost;
+    }
+  return level + bonus - required;
 }
 
 export function candidates(data, options = DEFAULT_OPTIONS) {
@@ -44,7 +50,9 @@ export function candidates(data, options = DEFAULT_OPTIONS) {
     if (
       !SKILLS[a.skill] ||
       a.level < DEFAULT_OPTIONS.minLevel ||
-      requiredLevel(data, a, player?.diet) > (player?.level ?? data.defaults.level) ||
+      (player
+        ? levelMargin(data, a, player.level, player.buffs, player.diet) < 0
+        : a.level > data.defaults.level) ||
       a.upgrade
     )
       return false;
@@ -155,19 +163,11 @@ export function compileVariant(
     for (const buff of data.items[id].consumable.buffs) {
       const type = buff.typeHrid.split("/").at(-1),
         scale = 1 + b.concentration;
-      if (type === `${action.skill}_level`) b.Level += buff.flatBoost * scale;
-      else if (buffKeys[type]) b[buffKeys[type]] += buff.flatBoost * scale;
+      if (buffKeys[type]) b[buffKeys[type]] += buff.flatBoost * scale;
     }
-  const efficiency =
-    1 +
-    Math.max(
-      0,
-      ((options.profile?.skills[action.skill].level ?? data.defaults.level) +
-        b.Level -
-        requiredLevel(data, action, teaIds)) *
-        0.01,
-    ) +
-    b.Efficiency;
+  const level = options.profile?.skills[action.skill].level ?? data.defaults.level;
+  const margin = levelMargin(data, action, level, b, teaIds);
+  const efficiency = 1 + Math.max(0, margin) * 0.01 + b.Efficiency;
   const actionsPH =
     (3600 / Math.max(3, action.seconds / (1 + b.Speed))) * efficiency;
   const inputs = [],

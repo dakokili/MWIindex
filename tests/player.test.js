@@ -72,6 +72,54 @@ test("artisan tea raises the selected skill's requirement by five, independent o
   assert.ok(models(104).some(cheese));
 });
 
+test("each profession tea unlocks actions at its exact threshold for that skill only", () => {
+  const state = playerState();
+  state.noncombatStats.drinkConcentration = 0;
+  const profile = normalizePlayer(state, data);
+  const options = { ...DEFAULT_OPTIONS, profile };
+  for (const skill of Object.keys(profile.skills)) {
+    const action = candidates(data).find((a) => a.skill === skill && a.level >= 80);
+    const config = profile.skills[skill];
+    for (const [prefix, boost] of [["", 3], ["super_", 6], ["ultra_", 8]]) {
+      config.diet = [`/items/${prefix}${skill}_tea`];
+      config.level = action.level - boost - 1;
+      assert.ok(!candidates(data, options).includes(action), skill);
+      config.level++;
+      assert.ok(candidates(data, options).includes(action), skill);
+      config.diet = [];
+      assert.ok(!candidates(data, options).includes(action), skill);
+    }
+  }
+});
+
+test("concentrated profession tea offsets artisan tea without counting level buffs twice", () => {
+  const state = livePlayerState();
+  const type = "/action_types/cheesesmithing";
+  const tea = { itemHrid: "/items/super_cheesesmithing_tea" };
+  const artisan = { itemHrid: "/items/artisan_tea" };
+  // Simulate a duplicate server summary of the already selected tea.
+  state.consumableActionTypeBuffsDict[type] = [
+    { typeHrid: "/buff_types/cheesesmithing_level", flatBoost: 7.2 },
+  ];
+  state.characterSkillMap["/skills/crafting"].level = 99;
+  function cheese(level, drinks) {
+    state.characterSkillMap["/skills/cheesesmithing"].level = level;
+    state.actionTypeDrinkSlotsDict[type] = drinks;
+    const profile = normalizePlayer(state, data);
+    const models = compileModel(data, { ...DEFAULT_OPTIONS, profile });
+    assert.ok(!models.some((m) => m.action.id.endsWith("/ancient_lumber")));
+    return models.find((m) => m.action.id.endsWith("/eternal_cheese"));
+  }
+  // At 20% concentration the bonus is 7.2 levels. Artisan still requires 105.
+  assert.ok(cheese(93, [tea]));
+  assert.ok(!cheese(97, [tea, artisan]));
+  const { action, variants: [variant] } = cheese(98, [tea, artisan]);
+  const expected = (3600 / Math.max(3, action.seconds)) * (1 + 0.2 * 0.01 + 0.04 * 1.2);
+  assert.ok(Math.abs(variant.actionsPH - expected) < 1e-8);
+  assert.ok(!cheese(98, [artisan]));
+  assert.ok(!cheese(98, []));
+});
+
 test("Map-shaped game state, changing equipment, rooms, levels and empty drink slots are read afresh", () => {
   const state = playerState();
   state.characterSkillMap = new Map(Object.entries(state.characterSkillMap));
