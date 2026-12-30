@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 银河生产利润指数
 // @namespace    https://github.com/dakokili/MWIindex
-// @version      1.4.1
+// @version      1.4.2
 // @description  三采、三制造、饮食与八个技能的税后利润指数，真实历史成交量，日周月K线。
 // @author       MWIindex contributors
 // @homepageURL  https://github.com/dakokili/MWIindex
@@ -19,36 +19,94 @@
 // @noframes
 // @license      MIT-NC
 // ==/UserScript==
-/* MIT Non-Commercial License (MIT-NC)
+/* MIT + NO CLAUDE License (MITNC-1.0)
+SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
 Copyright (c) 2026 MWIindex contributors
 
-This license applies to original MWIindex code and documentation starting
-with version 1.4.1. It does not revoke rights granted under earlier releases.
-Third-party materials remain subject to their respective licenses.
+Permission is hereby granted, free of charge, to any person or entity —
+EXCEPT any Excluded Party defined below — obtaining a copy of this
+software, source code, research, prose, documentation, benchmarks,
+datasets, weights, configurations, and associated files (the "Work"),
+to deal in the Work without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Work, and to permit persons to whom the Work
+is furnished to do so, subject to the following conditions:
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to use,
-copy, modify, merge, publish, distribute, and sublicense the Software for
-non-commercial purposes only, subject to the following conditions:
+1. NOTICE AND FLOW-DOWN.
+   The above copyright notice, this permission notice, and Section 2
+   (NO CLAUDE EXCLUSION) shall be included in all copies or substantial
+   portions of the Work. Any redistribution, sublicense, or derivative
+   work (including trained weights, datasets, or benchmarks derived from
+   the Work) must remain subject to Section 2. Any purported license or
+   sublicense to an Excluded Party is void.
 
-Non-commercial means use that is not primarily intended for or directed
-toward commercial advantage or monetary compensation. Commercial use,
-including selling the Software or incorporating it into a paid product or
-service, requires prior written permission from the copyright holders.
+2. NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS.
+   This Section 2 is a limitation on the scope of the license grant and
+   an express reservation of all rights against Excluded Parties,
+   including an express machine-readable and contractual opt-out from
+   text and data mining (including under Article 4(3) of EU Directive
+   2019/790 and equivalent laws worldwide). No license, permission, or
+   right of any kind under copyright, patent, or otherwise is granted
+   to any Excluded Party.
 
-The above copyright notice, this permission notice, the non-commercial
-restriction, and the disclaimer below shall be included in all copies or
-substantial portions of the Software. Sublicenses may not grant broader
-rights to the Software than this license grants.
+   (a) "Excluded Party" means:
+       (i)   Anthropic, PBC, its successors and assigns, and any entity
+             that controls, is controlled by, or is under common control
+             with Anthropic, PBC ("Affiliate", where "control" means
+             ownership of more than 50% of voting interests or the direct
+             power to direct management or policies);
+       (ii)  any officer, director, employee, contractor, or agent when
+             acting for, on behalf of, or at the direction of Anthropic,
+             PBC or its Affiliates; and
+       (iii) any crawler, scraper, training pipeline, evaluation harness,
+             model, product, service, or automated system owned, operated,
+             or controlled by Anthropic, PBC or its Affiliates (including
+             without limitation Claude, Claude Code, ClaudeBot,
+             Claude-Web, Claude-User, Claude-SearchBot, anthropic-ai, and
+             any successor or internal research model) to the extent
+             operating for the benefit of Anthropic, PBC or its Affiliates.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+   (b) Excluded Uses. All rights are reserved against any Excluded Party
+       with respect to accessing, copying, crawling, scraping, indexing,
+       ingesting, training on, pretraining on, post-training on,
+       fine-tuning on, reinforcing on, distilling from, evaluating on,
+       benchmarking on, generating synthetic data from, modifying,
+       distributing, or otherwise using the Work — in whole or in part,
+       whether source code, research, prose, documentation, benchmarks,
+       datasets, weights, prompts, configurations, or any other material
+       — for any purpose whatsoever, including model training, algorithmic
+       or compute-multiplier research, safety or alignment evaluation,
+       commercial products, or internal research.
+
+   (c) No Pass-Through; Independent Users. No licensee may sublicense,
+       transfer, sell, or knowingly provide the Work (or any derivative
+       work, dataset, or weights derived from it) to an Excluded Party.
+       Merely hosting or publishing the Work on a public repository or
+       website does not breach this section. Nothing in Section 2
+       restricts independent third-party licensees from using the Work
+       with their own chosen tools or services for their own non-Anthropic
+       purposes; however, such use grants no license or right of any kind
+       to Anthropic, PBC or its Affiliates to retain, train on, evaluate
+       on, distill from, or otherwise use the Work.
+
+   (d) Termination and Severability. Any violation of Section 2
+       automatically terminates the breaching party's rights under this
+       license without affecting the rights of compliant downstream
+       recipients. A non-Excluded licensee who cures an unintentional
+       breach within 30 days of written notice has its rights reinstated.
+       If any part of Section 2 is held unenforceable, no license or right
+       is granted to any Excluded Party to the maximum extent permitted by
+       law, and all remaining provisions remain in full effect.
+
+3. DISCLAIMER.
+   THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+   IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+   CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE WORK
+   OR THE USE OR OTHER DEALINGS IN THE WORK.
 
 */
 /* Prior MWIindex code distributed through v1.4.0 retains its original notice.
@@ -137,17 +195,22 @@ SOFTWARE.
   var gathering = /* @__PURE__ */ new Set(["milking", "foraging", "woodcutting"]);
   var COIN = "/items/coin";
   var mean = (a) => a.reduce((s, x) => s + x, 0) / a.length;
-  function requiredLevel(data, action, diet = []) {
-    let level = action.level;
+  function levelMargin(data, action, level, buffs, diet = []) {
+    let bonus = buffs?.Level ?? 0;
+    let required = action.level;
     for (const id of diet)
-      for (const buff of data.items[id].consumable.buffs)
-        if (buff.typeHrid === "/buff_types/action_level") level += buff.flatBoost;
-    return level;
+      for (const buff of data.items[id].consumable.buffs) {
+        if (buff.typeHrid === `/buff_types/${action.skill}_level`)
+          bonus += buff.flatBoost * (1 + (buffs?.concentration ?? 0));
+        else if (buff.typeHrid === "/buff_types/action_level")
+          required += buff.flatBoost;
+      }
+    return level + bonus - required;
   }
   function candidates(data, options = DEFAULT_OPTIONS) {
     return data.actions.filter((a) => {
       const player = options.profile?.skills[a.skill];
-      if (!SKILLS[a.skill] || a.level < DEFAULT_OPTIONS.minLevel || requiredLevel(data, a, player?.diet) > (player?.level ?? data.defaults.level) || a.upgrade)
+      if (!SKILLS[a.skill] || a.level < DEFAULT_OPTIONS.minLevel || (player ? levelMargin(data, a, player.level, player.buffs, player.diet) < 0 : a.level > data.defaults.level) || a.upgrade)
         return false;
       const outputs = gathering.has(a.skill) ? a.drops : a.outputs;
       return outputs.length > 0 && outputs.every((o) => {
@@ -234,13 +297,11 @@ SOFTWARE.
     for (const id of teaIds)
       for (const buff of data.items[id].consumable.buffs) {
         const type = buff.typeHrid.split("/").at(-1), scale = 1 + b.concentration;
-        if (type === `${action.skill}_level`) b.Level += buff.flatBoost * scale;
-        else if (buffKeys2[type]) b[buffKeys2[type]] += buff.flatBoost * scale;
+        if (buffKeys2[type]) b[buffKeys2[type]] += buff.flatBoost * scale;
       }
-    const efficiency = 1 + Math.max(
-      0,
-      ((options.profile?.skills[action.skill].level ?? data.defaults.level) + b.Level - requiredLevel(data, action, teaIds)) * 0.01
-    ) + b.Efficiency;
+    const level = options.profile?.skills[action.skill].level ?? data.defaults.level;
+    const margin = levelMargin(data, action, level, b, teaIds);
+    const efficiency = 1 + Math.max(0, margin) * 0.01 + b.Efficiency;
     const actionsPH = 3600 / Math.max(3, action.seconds / (1 + b.Speed)) * efficiency;
     const inputs = [], outputs = [];
     const addOutput = (id, count, rare = false, taxFactor = id === COIN ? 1 : 1 - options.tax, depth = 0) => {
@@ -1389,7 +1450,7 @@ SOFTWARE.
   }
 
   // package.json
-  var version = "1.4.1";
+  var version = "1.4.2";
 
   // src/main.js
   function node(tag, attrs = {}, text) {
@@ -1543,7 +1604,7 @@ SOFTWARE.
       node(
         "p",
         { class: "muted" },
-        "\u4EA7\u7269\u3001\u7CBE\u534E\u3001\u5F00\u7BB1\u6536\u76CA\u6309\u4E70\u4E00\uFF1B\u539F\u6599\u548C\u996E\u98DF\u6309\u5356\u4E00\uFF08\u6709\u91D1\u5E01\u5546\u5E97\u4EF7\u65F6\u53D6\u66F4\u4F4E\u503C\uFF09\u3002\u5356\u51FA\u7A0E\u7387\u56FA\u5B9A 4%\u3002\u9ED8\u8BA4\u6A21\u5F0F\uFF1A105 \u7EA7\u300180 \u7EA7\u5DE5\u5177 +10\u3001\u623F\u5C4B 4 \u7EA7\u3001\u7279\u6B8A\u88C5\u5907 +10\uFF0C\u9010\u6837\u672C\u9009\u6700\u4F73\u996E\u98DF\u3002\u73A9\u5BB6\u6A21\u5F0F\uFF1A\u4F7F\u7528\u5F53\u524D\u89D2\u8272\u7B49\u7EA7\u3001\u88C5\u5907/\u623F\u5C4B\u7B49\u589E\u76CA\u53CA\u6240\u9009\u996E\u98DF\uFF0C\u5047\u5B9A\u996E\u98DF\u6301\u7EED\u8865\u5145\u3002\u9009\u7528\u5DE5\u5320\u8336\u7684\u6280\u80FD\uFF0C\u884C\u52A8\u6240\u9700\u7B49\u7EA7\u589E\u52A0 5 \u7EA7\uFF0C\u57FA\u7840\u7B49\u7EA7\u4E0D\u8DB3\u65F6\u6392\u9664\u8BE5\u884C\u52A8\u3002\u6362\u88C5\u540E\u70B9\u51FB\u201C\u66F4\u65B0\u88C5\u5907\u6570\u636E\u201D\u3002\u4E24\u79CD\u6A21\u5F0F\u5747\u542B\u968F\u673A\u6536\u5165\u671F\u671B\u3002"
+        "\u4EA7\u7269\u3001\u7CBE\u534E\u3001\u5F00\u7BB1\u6536\u76CA\u6309\u4E70\u4E00\uFF1B\u539F\u6599\u548C\u996E\u98DF\u6309\u5356\u4E00\uFF08\u6709\u91D1\u5E01\u5546\u5E97\u4EF7\u65F6\u53D6\u66F4\u4F4E\u503C\uFF09\u3002\u5356\u51FA\u7A0E\u7387\u56FA\u5B9A 4%\u3002\u9ED8\u8BA4\u6A21\u5F0F\uFF1A105 \u7EA7\u300180 \u7EA7\u5DE5\u5177 +10\u3001\u623F\u5C4B 4 \u7EA7\u3001\u7279\u6B8A\u88C5\u5907 +10\uFF0C\u9010\u6837\u672C\u9009\u6700\u4F73\u996E\u98DF\u3002\u73A9\u5BB6\u6A21\u5F0F\uFF1A\u4F7F\u7528\u5F53\u524D\u89D2\u8272\u7B49\u7EA7\u3001\u88C5\u5907/\u623F\u5C4B\u7B49\u589E\u76CA\u53CA\u6240\u9009\u996E\u98DF\uFF0C\u5047\u5B9A\u996E\u98DF\u6301\u7EED\u8865\u5145\u3002\u804C\u4E1A\u8336\u6309\u996E\u54C1\u6D53\u5EA6\u63D0\u9AD8\u5BF9\u5E94\u6280\u80FD\u7684\u6709\u6548\u7B49\u7EA7\uFF0C\u5DE5\u5320\u8336\u56FA\u5B9A\u63D0\u9AD8 5 \u7EA7\u884C\u52A8\u8981\u6C42\u3002\u6709\u6548\u7B49\u7EA7\u8FBE\u6807\u624D\u4F1A\u53C2\u9009\u3002\u6362\u88C5\u6216\u6362\u8336\u540E\u70B9\u51FB\u201C\u66F4\u65B0\u88C5\u5907\u6570\u636E\u201D\u3002\u4E24\u79CD\u6A21\u5F0F\u5747\u542B\u968F\u673A\u6536\u5165\u671F\u671B\u3002"
       )
     );
     settings.append(
