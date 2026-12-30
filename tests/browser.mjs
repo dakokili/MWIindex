@@ -265,6 +265,7 @@ try {
     const state = window.fixtureGame.state;
     window.fixtureGame.setState({
       character: { ...state.character, name: "第二角色" },
+      personalActionTypeBuffsDict: {}, // Drop the previous role's +2 milking levels.
       characterSkillMap: Object.fromEntries(
         Object.entries(state.characterSkillMap).map(([key, skill]) => [
           key,
@@ -299,6 +300,19 @@ try {
   await page.getByRole("button", { name: "更新装备数据", exact: true }).click();
   await page.getByText(/请检查角色等级和数据源。/).waitFor();
   assert.match(await page.locator("header .muted").innerText(), /第二角色/);
+  assert.equal(await page.locator(".chart svg").count(), 0);
+  // Only milking can cross level 20. Re-read the diet without a page reload.
+  await page.evaluate(() => window.fixtureGame.setState({
+    actionTypeDrinkSlotsDict: {
+      "/action_types/milking": [{ itemHrid: "/items/milking_tea" }],
+    },
+  }));
+  await page.getByRole("button", { name: "更新装备数据", exact: true }).click();
+  await page.locator(".chart svg").first().waitFor();
+  assert.equal(await page.locator(".chart svg").count(), 1);
+  await page.evaluate(() => window.fixtureGame.setState({ actionTypeDrinkSlotsDict: {} }));
+  await page.getByRole("button", { name: "更新装备数据", exact: true }).click();
+  await page.getByText(/请检查角色等级和数据源。/).waitFor();
   assert.equal(await page.locator(".chart svg").count(), 0);
   await mode.click();
   await page
